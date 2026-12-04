@@ -5,13 +5,17 @@ import {
   Camera,
   CheckCircle2,
   ChevronRight,
+  Flag,
+  Loader2,
   Pause,
   Play,
   PlusSquare,
   RotateCcw,
+  Scissors,
   Share,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   Video,
   X,
@@ -485,11 +489,67 @@ interface CapturedFrame {
   mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
   data: string;
   previewUrl: string;
+  timestampSec?: number;
+}
+
+interface UploadedVideoMeta {
+  file: File;
+  url: string;
+  duration: number;
+  sizeMb: number;
+  canDecode: boolean;
+}
+
+const VIDEO_EXT_RE = /\.(mov|mp4|m4v|webm|3gp|3g2|mkv|avi|mts)$/i;
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|gif)$/i;
+const MAX_DIRECT_VIDEO_BYTES = 18 * 1024 * 1024;
+
+function detectMediaKind(file: File): 'image' | 'video' | 'unknown' {
+  const mime = (file.type || '').toLowerCase();
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('image/')) return 'image';
+  if (VIDEO_EXT_RE.test(file.name)) return 'video';
+  if (IMAGE_EXT_RE.test(file.name)) return 'image';
+  return 'unknown';
+}
+
+function inferVideoMimeType(file: File): string {
+  const mime = (file.type || '').toLowerCase();
+  if (
+    mime === 'video/mp4' ||
+    mime === 'video/quicktime' ||
+    mime === 'video/webm' ||
+    mime === 'video/x-m4v' ||
+    mime === 'video/3gpp'
+  ) {
+    return mime;
+  }
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.3gp')) return 'video/3gpp';
+  return 'video/mp4';
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      if (base64) resolve(base64);
+      else reject(new Error('视频编码读取失败'));
+    };
+    reader.onerror = () => reject(new Error('读取本地视频文件失败'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function captureElementToFrame(
   source: HTMLVideoElement | HTMLImageElement,
-  maxWidth = 640,
+  maxWidth = 600,
+  quality = 0.76,
+  timestampSec?: number,
 ): CapturedFrame | null {
   const srcW =
     source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
@@ -506,82 +566,181 @@ function captureElementToFrame(
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.drawImage(source, 0, 0, w, h);
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
   const base64 = dataUrl.split(',')[1] ?? '';
-  if (!base64) return null;
-  return { mimeType: 'image/jpeg', data: base64, previewUrl: dataUrl };
+  if (!base64 || base64.length < 120) return null;
+  return { mimeType: 'image/jpeg', data: base64, previewUrl: dataUrl, timestampSec };
 }
 
-async function extractFramesFromFile(file: File): Promise<CapturedFrame[]> {
-  if (file.type.startsWith('image/')) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        const frame = captureElementToFrame(img, 720);
-        URL.revokeObjectURL(url);
-        if (frame) resolve([frame]);
-        else reject(new Error('无法读取该图片画面'));
+function estimateFramesKb(frames: CapturedFrame[]): number {
+  const totalBase64Bytes = frames.reduce((sum, f) => sum + f.data.length, 0);
+  return Math.max(1, Math.round((totalBase64Bytes * 0.75) / 1024));
+}
+
+async function extractImageFrame(file: File): Promise<CapturedFrame[]> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const frame = captureElementToFrame(img, 720, 0.8);
+      URL.revokeObjectURL(url);
+      if (frame) resolve([frame]);
+      else reject(new Error('无法读取该图片画面'));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片加载失败（如为 HEIC 照片请在相册导出为 JPG 或直接截图）'));
+    };
+    img.src = url;
+  });
+}
+
+async function extractVideoFramesInRange(
+  videoUrl: string,
+  startSec?: number,
+  endSec?: number,
+  frameCount = 4,
+): Promise<{ frames: CapturedFrame[]; duration: number; totalKb: number }> {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.defaultMuted = true;
+  video.playsInline = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('webkit-playsinline', '');
+  video.setAttribute('muted', '');
+  video.preload = 'auto';
+  video.style.position = 'fixed';
+  video.style.top = '-9999px';
+  video.style.left = '0';
+  video.style.width = '320px';
+  video.style.height = '180px';
+  video.style.opacity = '0.01';
+  video.style.pointerEvents = 'none';
+  document.body.appendChild(video);
+
+  const cleanup = () => {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      // ignore cleanup errors
+    }
+    if (video.parentNode) {
+      video.parentNode.removeChild(video);
+    }
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const done = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeoutId);
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('canplay', onReady);
+        video.removeEventListener('loadedmetadata', onMeta);
+        video.removeEventListener('error', onErr);
+        if (err) reject(err);
+        else resolve();
       };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        reject(new Error('图片加载失败，请更换其他照片'));
-      };
-      img.src = url;
-    });
-  }
-
-  if (file.type.startsWith('video/')) {
-    return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const video = document.createElement('video');
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = 'auto';
-
-      const cleanup = () => {
-        URL.revokeObjectURL(url);
-      };
-
-      video.onerror = () => {
-        cleanup();
-        reject(new Error('视频解码失败，请上传 MP4 或 MOV 格式短视频'));
-      };
-
-      video.onloadedmetadata = async () => {
-        try {
-          const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
-          const ratios = duration > 0.6 ? [0.2, 0.5, 0.8] : [0.5];
-          const frames: CapturedFrame[] = [];
-
-          for (const ratio of ratios) {
-            const targetTime = Math.min(Math.max(0.05, duration * ratio), Math.max(0.05, duration - 0.05));
-            await new Promise<void>((resSeek) => {
-              const onSeeked = () => {
-                video.removeEventListener('seeked', onSeeked);
-                resSeek();
-              };
-              video.addEventListener('seeked', onSeeked);
-              video.currentTime = targetTime;
-            });
-            const frame = captureElementToFrame(video, 640);
-            if (frame) frames.push(frame);
-          }
-
-          cleanup();
-          if (frames.length > 0) resolve(frames);
-          else reject(new Error('未能从视频中提取到清晰画面'));
-        } catch (err) {
-          cleanup();
-          reject(err instanceof Error ? err : new Error('提取视频关键帧失败'));
+      const onReady = () => {
+        if (video.videoWidth > 0 && video.readyState >= 2) {
+          done();
         }
       };
+      const onMeta = () => {
+        if (video.videoWidth > 0 && video.readyState >= 2) {
+          done();
+        }
+      };
+      const onErr = () => done(new Error('VIDEO_DECODE_UNSUPPORTED'));
+      const timeoutId = window.setTimeout(() => {
+        if (video.videoWidth > 0) done();
+        else done(new Error('VIDEO_DECODE_TIMEOUT'));
+      }, 7500);
 
-      video.src = url;
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('canplay', onReady);
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('error', onErr);
+      video.src = videoUrl;
+      video.load();
     });
-  }
 
-  throw new Error('请选择视频（MP4/MOV）或动作照片（JPG/PNG）');
+    // iOS Safari hardware decoder warm-up so canvas.drawImage paints real pixels
+    try {
+      await video.play();
+      video.pause();
+    } catch {
+      // Autoplay may be blocked; seeking still works on readyState >= 2
+    }
+
+    const duration =
+      Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 1;
+    const safeStart = Math.max(0, Math.min(startSec ?? 0, Math.max(0, duration - 0.1)));
+    const safeEnd = Math.max(
+      safeStart + 0.1,
+      Math.min(endSec ?? duration, duration),
+    );
+    const span = Math.max(0.1, safeEnd - safeStart);
+
+    const ratios =
+      duration > 0.5 && frameCount >= 4
+        ? [0.12, 0.38, 0.64, 0.88]
+        : duration > 0.4
+          ? [0.2, 0.5, 0.8]
+          : [0.5];
+
+    const frames: CapturedFrame[] = [];
+    for (const ratio of ratios) {
+      const targetTime = Math.min(
+        Math.max(0.03, safeStart + span * ratio),
+        Math.max(0.03, duration - 0.04),
+      );
+      await new Promise<void>((resSeek) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(seekTimer);
+          video.removeEventListener('seeked', finish);
+          video.removeEventListener('timeupdate', onTimeUpdate);
+          resSeek();
+        };
+        const onTimeUpdate = () => {
+          if (Math.abs(video.currentTime - targetTime) < 0.25) {
+            finish();
+          }
+        };
+        const seekTimer = window.setTimeout(finish, 2400);
+        video.addEventListener('seeked', finish);
+        video.addEventListener('timeupdate', onTimeUpdate);
+        try {
+          video.currentTime = targetTime;
+        } catch {
+          finish();
+        }
+      });
+
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+      const frame = captureElementToFrame(video, 600, 0.76, Number(targetTime.toFixed(1)));
+      if (frame) frames.push(frame);
+    }
+
+    if (frames.length === 0) {
+      throw new Error('VIDEO_NO_FRAMES');
+    }
+
+    return {
+      frames,
+      duration,
+      totalKb: estimateFramesKb(frames),
+    };
+  } finally {
+    cleanup();
+  }
 }
 
 interface SwingRecorderModalProps {
@@ -598,6 +757,7 @@ export function SwingRecorderModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadedUrlRef = useRef<string | null>(null);
 
   const [captureType, setCaptureType] = useState<'swing' | 'pitch'>('swing');
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -606,9 +766,21 @@ export function SwingRecorderModal({
   const [recording, setRecording] = useState(false);
   const [repProgress, setRepProgress] = useState(0);
   const [capturedFrames, setCapturedFrames] = useState<CapturedFrame[]>([]);
+  const [uploadedVideo, setUploadedVideo] = useState<UploadedVideoMeta | null>(null);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(5);
+  const [extractingMedia, setExtractingMedia] = useState(false);
+  const [compressionInfo, setCompressionInfo] = useState<string | null>(null);
   const [userNote, setUserNote] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const revokeUploadedUrl = () => {
+    if (uploadedUrlRef.current) {
+      URL.revokeObjectURL(uploadedUrlRef.current);
+      uploadedUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (!open) {
@@ -616,11 +788,17 @@ export function SwingRecorderModal({
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      revokeUploadedUrl();
       setCameraReady(false);
       setCameraError(false);
       setRecording(false);
       setRepProgress(0);
       setCapturedFrames([]);
+      setUploadedVideo(null);
+      setTrimStart(0);
+      setTrimEnd(5);
+      setExtractingMedia(false);
+      setCompressionInfo(null);
       setUserNote('');
       setAnalyzing(false);
       setErrorMsg(null);
@@ -687,7 +865,14 @@ export function SwingRecorderModal({
   useEffect(() => {
     const videoEl = videoRef.current;
     const stream = streamRef.current;
-    if (!open || !cameraReady || capturedFrames.length > 0 || !videoEl || !stream) {
+    if (
+      !open ||
+      !cameraReady ||
+      capturedFrames.length > 0 ||
+      uploadedVideo !== null ||
+      !videoEl ||
+      !stream
+    ) {
       return;
     }
     if (videoEl.srcObject !== stream) {
@@ -696,27 +881,47 @@ export function SwingRecorderModal({
     void videoEl.play().catch(() => {
       // Autoplay handled by muted + playsInline
     });
-  }, [open, cameraReady, capturedFrames.length, facingMode]);
+  }, [open, cameraReady, capturedFrames.length, uploadedVideo, facingMode]);
 
-  const runGeminiAnalysis = async (framesToSend: CapturedFrame[]) => {
-    if (framesToSend.length === 0) {
+  const runGeminiAnalysis = async (
+    framesToSend: CapturedFrame[],
+    directVideo?: File | null,
+  ) => {
+    if (framesToSend.length === 0 && !directVideo) {
       setErrorMsg('请先拍摄或从相册上传挥棒/投球视频或照片。');
       return;
     }
     setAnalyzing(true);
     setErrorMsg(null);
     try {
-      const response = await fetch('/api/analyze-form', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let requestPayload: Record<string, unknown>;
+      if (framesToSend.length > 0) {
+        requestPayload = {
           captureType,
           userNote: userNote.trim(),
           frames: framesToSend.map((f) => ({
             mimeType: f.mimeType,
             data: f.data,
           })),
-        }),
+        };
+      } else if (directVideo) {
+        const videoBase64 = await readFileAsBase64(directVideo);
+        requestPayload = {
+          captureType,
+          userNote: userNote.trim(),
+          video: {
+            mimeType: inferVideoMimeType(directVideo),
+            data: videoBase64,
+          },
+        };
+      } else {
+        throw new Error('缺少可分析的视频或画面数据');
+      }
+
+      const response = await fetch('/api/analyze-form', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestPayload),
       });
       const payload = (await response.json()) as {
         title?: string;
@@ -751,7 +956,9 @@ export function SwingRecorderModal({
       };
       onSaveRecording(newSession);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '分析请求失败，请检查网络后重试。');
+      setErrorMsg(
+        err instanceof Error ? err.message : '分析请求失败，请检查网络后重试。',
+      );
     } finally {
       setAnalyzing(false);
     }
@@ -766,7 +973,7 @@ export function SwingRecorderModal({
       count += 1;
       setRepProgress(count);
       if (videoRef.current && cameraReady && !cameraError) {
-        const frame = captureElementToFrame(videoRef.current, 640);
+        const frame = captureElementToFrame(videoRef.current, 600, 0.78);
         if (frame) collected.push(frame);
       }
 
@@ -777,7 +984,9 @@ export function SwingRecorderModal({
           setCapturedFrames(collected);
           void runGeminiAnalysis(collected);
         } else {
-          setErrorMsg('当前设备未开启摄像头，请点击下方“从相册上传视频 / 照片”进行 AI 动作分析。');
+          setErrorMsg(
+            '当前设备未开启摄像头，请点击下方“从相册上传视频 / 照片”进行 AI 动作分析。',
+          );
         }
       }
     }, 850);
@@ -786,18 +995,115 @@ export function SwingRecorderModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recording]);
 
+  const handleApplyTrim = async (nextStart = trimStart, nextEnd = trimEnd) => {
+    if (!uploadedVideo || !uploadedVideo.canDecode || extractingMedia) return;
+    setExtractingMedia(true);
+    setErrorMsg(null);
+    try {
+      const safeStart = Math.max(0, Math.min(nextStart, uploadedVideo.duration - 0.3));
+      const safeEnd = Math.max(
+        safeStart + 0.3,
+        Math.min(nextEnd, uploadedVideo.duration),
+      );
+      const { frames, totalKb } = await extractVideoFramesInRange(
+        uploadedVideo.url,
+        safeStart,
+        safeEnd,
+        4,
+      );
+      setCapturedFrames(frames);
+      setCompressionInfo(
+        `原视频 ${uploadedVideo.sizeMb.toFixed(1)} MB (${uploadedVideo.duration.toFixed(1)}s) → 已剪切 ${safeStart.toFixed(1)}s~${safeEnd.toFixed(1)}s 并压缩为 ${frames.length} 帧 (${totalKb} KB)`,
+      );
+    } catch {
+      setErrorMsg('重新提取剪切片段失败，可直接点击下方按钮开始分析当前已提取画面。');
+    } finally {
+      setExtractingMedia(false);
+    }
+  };
+
   const handleFileSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+
+    const kind = detectMediaKind(file);
+    if (kind === 'unknown') {
+      setErrorMsg('请选择视频（MP4/MOV）或动作照片（JPG/PNG）。');
+      return;
+    }
+
     setErrorMsg(null);
+    setCompressionInfo(null);
+    setExtractingMedia(true);
+    revokeUploadedUrl();
+    setUploadedVideo(null);
+    setCapturedFrames([]);
+
     try {
-      const frames = await extractFramesFromFile(file);
-      setCapturedFrames(frames);
+      if (kind === 'image') {
+        const frames = await extractImageFrame(file);
+        const kb = estimateFramesKb(frames);
+        setCapturedFrames(frames);
+        setCompressionInfo(`照片已自动压缩为 ${kb} KB，可直接开始 AI 分析`);
+        return;
+      }
+
+      // Video file (including iPhone/iPad Apple Photos .MOV / 4K HEVC clips)
+      const sizeMb = file.size / (1024 * 1024);
+      const url = URL.createObjectURL(file);
+      uploadedUrlRef.current = url;
+
+      try {
+        const { frames, duration, totalKb } = await extractVideoFramesInRange(
+          url,
+          0,
+          undefined,
+          4,
+        );
+        const roundedDuration = Number(duration.toFixed(1));
+        setUploadedVideo({
+          file,
+          url,
+          duration: roundedDuration,
+          sizeMb,
+          canDecode: true,
+        });
+        setTrimStart(0);
+        setTrimEnd(roundedDuration);
+        setCapturedFrames(frames);
+        setCompressionInfo(
+          `原视频 ${sizeMb.toFixed(1)} MB (${roundedDuration}s) → 已智能压缩为 ${frames.length} 帧关键画面 (${totalKb} KB)`,
+        );
+      } catch {
+        // Browser could not locally decode this video codec (e.g. HEVC .MOV on non-Safari desktop)
+        if (file.size <= MAX_DIRECT_VIDEO_BYTES) {
+          setUploadedVideo({
+            file,
+            url,
+            duration: 0,
+            sizeMb,
+            canDecode: false,
+          });
+          setCompressionInfo(
+            `已切换苹果视频直传模式（${sizeMb.toFixed(1)} MB），将直接交由 Gemini AI 解析完整视频动作`,
+          );
+        } else {
+          revokeUploadedUrl();
+          setErrorMsg(
+            `该苹果视频为 ${sizeMb.toFixed(1)} MB，当前浏览器不支持本地解码此编码。建议用 iPhone/iPad 的 Safari 打开本页面（可自动压缩任意大小视频），或在相册先将视频剪短至 5 秒内再上传。`,
+          );
+        }
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '读取视频或照片失败');
+    } finally {
+      setExtractingMedia(false);
     }
   };
+
+  const hasReadyMedia =
+    capturedFrames.length > 0 || (uploadedVideo !== null && !uploadedVideo.canDecode);
 
   return (
     <IOSSheet open={open} onClose={onClose} ariaLabel="AI 动作分析器" dark>
@@ -840,18 +1146,49 @@ export function SwingRecorderModal({
 
         {/* Live Camera or Uploaded Keyframe Preview */}
         <div className="relative w-full h-44 rounded-2xl overflow-hidden bg-black border border-white/15 flex items-center justify-center">
-          {capturedFrames.length > 0 ? (
-            <div className="w-full h-full grid grid-cols-3 gap-0.5 bg-black">
+          {extractingMedia ? (
+            <div className="flex flex-col items-center justify-center gap-2 text-white/85 px-4 text-center">
+              <Loader2 className="w-7 h-7 animate-spin text-blaze" aria-hidden="true" />
+              <p className="text-xs font-medium">正在解码视频并自动压缩关键帧...</p>
+            </div>
+          ) : capturedFrames.length > 0 ? (
+            <div
+              className={`w-full h-full grid gap-0.5 bg-black ${
+                capturedFrames.length === 1
+                  ? 'grid-cols-1'
+                  : capturedFrames.length === 2
+                    ? 'grid-cols-2'
+                    : capturedFrames.length === 3
+                      ? 'grid-cols-3'
+                      : 'grid-cols-4'
+              }`}
+            >
               {capturedFrames.map((f, idx) => (
-                <img
-                  key={idx}
-                  src={f.previewUrl}
-                  alt={`动作关键帧 ${idx + 1}`}
-                  className={`w-full h-full object-cover ${
-                    capturedFrames.length === 1 ? 'col-span-3' : ''
-                  }`}
-                />
+                <div key={idx} className="relative w-full h-full overflow-hidden">
+                  <img
+                    src={f.previewUrl}
+                    alt={`动作关键帧 ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  {typeof f.timestampSec === 'number' ? (
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-mono text-white tabular-nums">
+                      {f.timestampSec.toFixed(1)}s
+                    </span>
+                  ) : null}
+                </div>
               ))}
+            </div>
+          ) : uploadedVideo && !uploadedVideo.canDecode ? (
+            <div className="flex flex-col items-center justify-center gap-2 text-center px-5">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center">
+                <Video className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <p className="text-xs font-semibold text-white truncate max-w-full">
+                {uploadedVideo.file.name}
+              </p>
+              <p className="text-[11px] text-white/70">
+                视频已就绪（{uploadedVideo.sizeMb.toFixed(1)} MB），点击下方即可直接传给 AI 分析
+              </p>
             </div>
           ) : cameraReady && !cameraError ? (
             <video
@@ -877,19 +1214,23 @@ export function SwingRecorderModal({
           <div className="absolute top-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 text-white font-mono text-[11px] tabular-nums flex items-center gap-1.5">
             <Camera className="w-3.5 h-3.5 text-blaze" aria-hidden="true" />
             <span>
-              {capturedFrames.length > 0
-                ? `已提取 ${capturedFrames.length} 帧关键画面`
-                : cameraError
-                  ? '请从相册上传视频或照片'
-                  : !cameraReady
-                    ? '正在启动摄像头...'
-                    : recording
-                      ? `抓拍中 · ${repProgress}/3`
-                      : '摄像头就绪 · 侧面机位'}
+              {extractingMedia
+                ? '自动压缩抽帧中...'
+                : capturedFrames.length > 0
+                  ? `已压缩提取 ${capturedFrames.length} 帧关键画面`
+                  : uploadedVideo && !uploadedVideo.canDecode
+                    ? '原视频直传已就绪'
+                    : cameraError
+                      ? '请从相册上传视频或照片'
+                      : !cameraReady
+                        ? '正在启动摄像头...'
+                        : recording
+                          ? `抓拍中 · ${repProgress}/3`
+                          : '摄像头就绪 · 侧面机位'}
             </span>
           </div>
 
-          {cameraReady && !cameraError && capturedFrames.length === 0 && !recording ? (
+          {cameraReady && !cameraError && !hasReadyMedia && !recording && !extractingMedia ? (
             <button
               type="button"
               onClick={() =>
@@ -903,6 +1244,103 @@ export function SwingRecorderModal({
             </button>
           ) : null}
         </div>
+
+        {/* Compression Status Pill */}
+        {compressionInfo ? (
+          <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/30 px-3 py-2 text-[11px] text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+            <span className="leading-snug">{compressionInfo}</span>
+          </div>
+        ) : null}
+
+        {/* Interactive Video Trim Panel (for 3s+ Apple Photos / gallery videos) */}
+        {uploadedVideo && uploadedVideo.canDecode && uploadedVideo.duration > 1.5 ? (
+          <div className="rounded-2xl bg-white/8 border border-white/15 p-3 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                <Scissors className="w-3.5 h-3.5 text-blaze" aria-hidden="true" />
+                <span>视频片段剪切</span>
+              </div>
+              <span className="font-mono text-[11px] text-white/75 tabular-nums">
+                {trimStart.toFixed(1)}s — {trimEnd.toFixed(1)}s（共 {Math.max(0.2, trimEnd - trimStart).toFixed(1)}s）
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-white/65 font-mono tabular-nums">
+                  起点：{trimStart.toFixed(1)}s
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, Number((trimEnd - 0.4).toFixed(1)))}
+                  step={0.2}
+                  value={trimStart}
+                  onChange={(e) => setTrimStart(Number(e.target.value))}
+                  className="w-full accent-blaze"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] text-white/65 font-mono tabular-nums">
+                  终点：{trimEnd.toFixed(1)}s
+                </span>
+                <input
+                  type="range"
+                  min={Math.min(uploadedVideo.duration, Number((trimStart + 0.4).toFixed(1)))}
+                  max={uploadedVideo.duration}
+                  step={0.2}
+                  value={trimEnd}
+                  onChange={(e) => setTrimEnd(Number(e.target.value))}
+                  className="w-full accent-blaze"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                {uploadedVideo.duration > 4.5 ? (
+                  <button
+                    type="button"
+                    disabled={extractingMedia}
+                    onClick={() => {
+                      const mid = uploadedVideo.duration / 2;
+                      const s = Number(Math.max(0, mid - 2).toFixed(1));
+                      const en = Number(Math.min(uploadedVideo.duration, mid + 2).toFixed(1));
+                      setTrimStart(s);
+                      setTrimEnd(en);
+                      void handleApplyTrim(s, en);
+                    }}
+                    className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] text-white/85 active:scale-95"
+                  >
+                    截取中段 4 秒
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={extractingMedia}
+                  onClick={() => {
+                    setTrimStart(0);
+                    setTrimEnd(uploadedVideo.duration);
+                    void handleApplyTrim(0, uploadedVideo.duration);
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] text-white/85 active:scale-95"
+                >
+                  完整视频
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={extractingMedia}
+                onClick={() => void handleApplyTrim(trimStart, trimEnd)}
+                className="px-3 py-1 rounded-full bg-blaze text-white text-[11px] font-semibold active:scale-95 disabled:opacity-60"
+              >
+                应用剪切并重抽帧
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Optional Note Input */}
         <input
@@ -927,27 +1365,38 @@ export function SwingRecorderModal({
         <input
           ref={fileInputRef}
           type="file"
-          accept="video/*,image/*"
+          accept="video/*,image/*,.mov,.mp4,.m4v,.heic"
           onChange={handleFileSelected}
           className="hidden"
         />
 
         {/* Action Buttons */}
         <div className="flex flex-col gap-2">
-          {capturedFrames.length > 0 ? (
+          {hasReadyMedia ? (
             <button
               type="button"
-              disabled={analyzing}
-              onClick={() => void runGeminiAnalysis(capturedFrames)}
+              disabled={analyzing || extractingMedia}
+              onClick={() =>
+                void runGeminiAnalysis(
+                  capturedFrames,
+                  uploadedVideo && !uploadedVideo.canDecode ? uploadedVideo.file : null,
+                )
+              }
               className="w-full min-h-[46px] py-3 rounded-full bg-light-secondary-container text-light-on-secondary-container text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-65 active:scale-95 transition-transform"
             >
-              <Sparkles className="w-4 h-4" aria-hidden="true" />
-              <span>{analyzing ? 'AI 教练正在逐帧分析动作...' : '开始 AI 动作诊断'}</span>
+              {analyzing ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+              )}
+              <span>
+                {analyzing ? 'AI 教练正在逐帧分析动作...' : '开始 AI 动作诊断'}
+              </span>
             </button>
           ) : cameraReady && !cameraError ? (
             <button
               type="button"
-              disabled={recording || analyzing}
+              disabled={recording || analyzing || extractingMedia}
               onClick={() => {
                 setErrorMsg(null);
                 setRepProgress(0);
@@ -978,15 +1427,15 @@ export function SwingRecorderModal({
 
           <button
             type="button"
-            disabled={recording || analyzing}
+            disabled={recording || analyzing || extractingMedia}
             onClick={() => fileInputRef.current?.click()}
             className="w-full min-h-[44px] py-2.5 rounded-full bg-white/12 border border-white/20 text-white text-xs font-medium flex items-center justify-center gap-1.5 disabled:opacity-60 active:scale-95 transition-transform"
           >
             <Upload className="w-4 h-4" aria-hidden="true" />
             <span>
-              {capturedFrames.length > 0
+              {hasReadyMedia
                 ? '重新选择相册视频 / 照片'
-                : '从手机相册上传挥棒 / 投球视频或照片'}
+                : '从手机相册上传视频或照片（支持自动剪辑压缩）'}
             </span>
           </button>
         </div>
@@ -1129,9 +1578,16 @@ export function ProBreakdownModal({
 interface SessionDetailModalProps {
   session: RecordedSession | null;
   onClose: () => void;
+  onToggleMilestone?: (id: string) => void;
+  onDeleteSession?: (id: string) => void;
 }
 
-export function SessionDetailModal({ session, onClose }: SessionDetailModalProps) {
+export function SessionDetailModal({
+  session,
+  onClose,
+  onToggleMilestone,
+  onDeleteSession,
+}: SessionDetailModalProps) {
   return (
     <IOSSheet
       open={!!session}
@@ -1140,12 +1596,20 @@ export function SessionDetailModal({ session, onClose }: SessionDetailModalProps
     >
       {session ? (
         <>
-          <div className="px-5 pt-2 pb-3 border-b border-light-outline-variant/60 flex items-center justify-between">
-            <div>
-              <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
-                {session.timestamp} · 综合评分 {session.score}
-              </span>
-              <h2 className="font-headline text-2xl font-extrabold text-light-on-surface">
+          <div className="px-5 pt-2 pb-3 border-b border-light-outline-variant/60 flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
+                  {session.timestamp} · 综合评分 {session.score}
+                </span>
+                {session.isMilestone ? (
+                  <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#FEF7E6] text-[#B45309] text-[10px] font-bold">
+                    <Flag className="w-3 h-3" aria-hidden="true" />
+                    <span>里程碑</span>
+                  </span>
+                ) : null}
+              </div>
+              <h2 className="font-headline text-2xl font-extrabold text-light-on-surface truncate">
                 {session.title}
               </h2>
             </div>
@@ -1153,7 +1617,7 @@ export function SessionDetailModal({ session, onClose }: SessionDetailModalProps
               type="button"
               onClick={onClose}
               aria-label="关闭详情"
-              className="w-8 h-8 rounded-full bg-light-surface-container flex items-center justify-center text-light-on-surface"
+              className="w-8 h-8 rounded-full bg-light-surface-container flex items-center justify-center text-light-on-surface shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -1185,6 +1649,38 @@ export function SessionDetailModal({ session, onClose }: SessionDetailModalProps
                 </div>
               ))}
             </div>
+
+            {onToggleMilestone || onDeleteSession ? (
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {onToggleMilestone ? (
+                  <button
+                    type="button"
+                    onClick={() => onToggleMilestone(session.id)}
+                    className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border active:scale-95 transition-transform ${
+                      session.isMilestone
+                        ? 'bg-[#FEF7E6] border-[#F59E0B] text-[#B45309]'
+                        : 'bg-light-surface-container-low border-light-outline-variant text-light-on-surface'
+                    }`}
+                  >
+                    <Flag className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{session.isMilestone ? '取消里程碑' : '标记里程碑'}</span>
+                  </button>
+                ) : null}
+                {onDeleteSession ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteSession(session.id);
+                      onClose();
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 bg-red-50 border border-red-200 text-red-600 active:scale-95 transition-transform"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>删除此分析</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </>
       ) : null}

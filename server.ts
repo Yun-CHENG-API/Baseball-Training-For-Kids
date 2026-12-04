@@ -393,11 +393,18 @@ async function startServer() {
   });
 
   const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+  const ALLOWED_VIDEO_MIMES = new Set([
+    'video/mp4',
+    'video/quicktime',
+    'video/webm',
+    'video/x-m4v',
+    'video/3gpp',
+  ]);
   const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 
   app.post(
     '/api/analyze-form',
-    express.json({ limit: '10mb' }),
+    express.json({ limit: '28mb' }),
     async (req: Request, res: Response) => {
       try {
         const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -412,6 +419,7 @@ async function startServer() {
         const body = req.body as {
           captureType?: unknown;
           frames?: unknown;
+          video?: unknown;
           userNote?: unknown;
         };
 
@@ -424,35 +432,56 @@ async function startServer() {
           return;
         }
 
-        if (!Array.isArray(body?.frames) || body.frames.length === 0 || body.frames.length > 4) {
-          res.status(400).json({ error: '请先录制或上传 1 至 4 张动作关键画面。' });
-          return;
-        }
+        const mediaParts: { inlineData: { mimeType: string; data: string } }[] = [];
 
-        const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
-        for (const rawFrame of body.frames) {
-          if (!rawFrame || typeof rawFrame !== 'object') {
-            res.status(400).json({ error: '画面数据格式无效。' });
+        if (Array.isArray(body?.frames) && body.frames.length > 0) {
+          if (body.frames.length > 6) {
+            res.status(400).json({ error: '单次最多分析 6 张动作关键画面。' });
             return;
           }
-          const frame = rawFrame as { mimeType?: unknown; data?: unknown };
-          const mimeType = typeof frame.mimeType === 'string' ? frame.mimeType.trim() : '';
-          if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
-            res.status(400).json({ error: '仅支持 JPEG、PNG 或 WebP 画面格式。' });
+          for (const rawFrame of body.frames) {
+            if (!rawFrame || typeof rawFrame !== 'object') {
+              res.status(400).json({ error: '画面数据格式无效。' });
+              return;
+            }
+            const frame = rawFrame as { mimeType?: unknown; data?: unknown };
+            const mimeType = typeof frame.mimeType === 'string' ? frame.mimeType.trim() : '';
+            if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+              res.status(400).json({ error: '仅支持 JPEG、PNG 或 WebP 画面格式。' });
+              return;
+            }
+            const rawData = typeof frame.data === 'string' ? frame.data : '';
+            const cleaned = rawData.replace(/^data:image\/[a-z+]+;base64,/i, '').replace(/\s+/g, '');
+            if (cleaned.length < 100 || cleaned.length > 3_500_000 || !BASE64_RE.test(cleaned)) {
+              res.status(400).json({ error: '单张画面过大或编码无效，请重新拍摄或选择更短视频。' });
+              return;
+            }
+            mediaParts.push({
+              inlineData: {
+                mimeType,
+                data: cleaned,
+              },
+            });
+          }
+        } else if (body?.video && typeof body.video === 'object') {
+          const rawVid = body.video as { mimeType?: unknown; data?: unknown };
+          const rawMime = typeof rawVid.mimeType === 'string' ? rawVid.mimeType.trim().toLowerCase() : 'video/mp4';
+          const normalizedMime = ALLOWED_VIDEO_MIMES.has(rawMime) ? rawMime : 'video/mp4';
+          const rawData = typeof rawVid.data === 'string' ? rawVid.data : '';
+          const cleaned = rawData.replace(/^data:video\/[a-z0-9.+-]+;base64,/i, '').replace(/\s+/g, '');
+          if (cleaned.length < 200 || cleaned.length > 26_000_000 || !BASE64_RE.test(cleaned)) {
+            res.status(400).json({ error: '视频体积超过直传上限（18MB），请剪短片段后重试。' });
             return;
           }
-          const rawData = typeof frame.data === 'string' ? frame.data : '';
-          const cleaned = rawData.replace(/^data:image\/[a-z+]+;base64,/i, '').replace(/\s+/g, '');
-          if (cleaned.length < 100 || cleaned.length > 3_000_000 || !BASE64_RE.test(cleaned)) {
-            res.status(400).json({ error: '单张画面过大或编码无效，请重新拍摄或选择更短视频。' });
-            return;
-          }
-          imageParts.push({
+          mediaParts.push({
             inlineData: {
-              mimeType,
+              mimeType: normalizedMime,
               data: cleaned,
             },
           });
+        } else {
+          res.status(400).json({ error: '请先录制或上传动作视频或照片。' });
+          return;
         }
 
         const userNote =
@@ -468,8 +497,12 @@ async function startServer() {
         });
 
         const isSwing = captureType === 'swing';
+        const isDirectVideo =
+          mediaParts.length === 1 && mediaParts[0].inlineData.mimeType.startsWith('video/');
         const promptText = [
-          `请分析这 ${imageParts.length} 张青少年（U10/10岁左右）棒球运动员的「${isSwing ? '挥棒打击' : '投球护臂'}」关键画面。`,
+          isDirectVideo
+            ? `请分析这段青少年（U10/10岁左右）棒球运动员的「${isSwing ? '挥棒打击' : '投球护臂'}」训练短视频。`
+            : `请分析这 ${mediaParts.length} 张按时间顺序提取的青少年（U10/10岁左右）棒球运动员「${isSwing ? '挥棒打击' : '投球护臂'}」连续关键帧。`,
           userNote ? `球员/家长补充说明：${userNote}` : '',
           isSwing
             ? '请重点评估：蓄力重心（Load）、前脚跨步与前肩关闭（Stride）、转髋顺序（Hip Turn）、击球点与棒头平面（Contact）。'
@@ -485,7 +518,7 @@ async function startServer() {
         const response = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
           contents: {
-            parts: [...imageParts, { text: promptText }],
+            parts: [...mediaParts, { text: promptText }],
           },
           config: {
             systemInstruction:
@@ -660,7 +693,14 @@ async function startServer() {
           : '职业级（面向 MLB/正式锦标赛高阶裁判规则，如复杂判例、申诉、干扰、细则）';
 
     try {
-      const ai = new GoogleGenAI({ apiKey });
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
 
       if (mode === 'quiz') {
         const prompt = `你是一位幽默又专业的青少年棒球规则教练。请生成 3 道全新的中文棒球规则选择题。

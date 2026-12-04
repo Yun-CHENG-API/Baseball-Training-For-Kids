@@ -54,6 +54,7 @@ export interface FormFinding {
   actionLabel?: string;
   targetView?: 'batting-planner' | 'pitching-builder';
   targetDrillId?: string;
+  isMilestone?: boolean;
 }
 
 export interface RecordedSession {
@@ -64,6 +65,7 @@ export interface RecordedSession {
   score: number;
   speedMph?: number;
   aiPowered?: boolean;
+  isMilestone?: boolean;
   notes: string;
   phases: {
     label: string;

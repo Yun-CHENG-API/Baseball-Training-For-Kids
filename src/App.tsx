@@ -263,8 +263,12 @@ export default function App() {
     item: ProBreakdown;
     compare: boolean;
   } | null>(null);
-  const [selectedSessionDetail, setSelectedSessionDetail] =
-    useState<RecordedSession | null>(null);
+  const [selectedSessionDetailId, setSelectedSessionDetailId] =
+    useState<string | null>(null);
+  const selectedSessionDetail = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionDetailId) ?? null,
+    [sessions, selectedSessionDetailId],
+  );
 
   const syncingRef = useRef(false);
   const proBreakdownsRef = useRef(proBreakdowns);
@@ -884,6 +888,46 @@ export default function App() {
     );
   };
 
+  const handleToggleSessionMilestone = (id: string) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, isMilestone: !s.isMilestone } : s)),
+    );
+  };
+
+  const handleDeleteSession = (id: string) => {
+    const target = sessions.find((s) => s.id === id);
+    setSessions((prev) => prev.filter((s) => s.id !== id));
+    if (selectedSessionDetailId === id) {
+      setSelectedSessionDetailId(null);
+    }
+    if (target?.findings && target.findings.length > 0) {
+      const findingIds = new Set(target.findings.map((f) => f.id));
+      setFormFindings((prev) => prev.filter((f) => !findingIds.has(f.id)));
+    }
+  };
+
+  const handleRestoreSession = (session: RecordedSession) => {
+    setSessions((prev) =>
+      prev.some((s) => s.id === session.id) ? prev : [session, ...prev],
+    );
+  };
+
+  const handleToggleFindingMilestone = (id: string) => {
+    setFormFindings((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, isMilestone: !f.isMilestone } : f)),
+    );
+  };
+
+  const handleDeleteFinding = (id: string) => {
+    setFormFindings((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const handleRestoreFinding = (finding: FormFinding) => {
+    setFormFindings((prev) =>
+      prev.some((f) => f.id === finding.id) ? prev : [finding, ...prev],
+    );
+  };
+
   const unreadCount = notifications.filter((n) => !n.read).length;
   const isSubflow =
     currentView === 'batting-planner' || currentView === 'pitching-builder';
@@ -1037,7 +1081,7 @@ export default function App() {
             ...prev.slice(0, 9),
           ]);
           setRecorderOpen(false);
-          setSelectedSessionDetail(newRec);
+          setSelectedSessionDetailId(newRec.id);
         }}
       />
 
@@ -1063,7 +1107,9 @@ export default function App() {
 
       <SessionDetailModal
         session={selectedSessionDetail}
-        onClose={() => setSelectedSessionDetail(null)}
+        onClose={() => setSelectedSessionDetailId(null)}
+        onToggleMilestone={handleToggleSessionMilestone}
+        onDeleteSession={handleDeleteSession}
       />
     </>
   );
@@ -1188,7 +1234,13 @@ export default function App() {
                   compare: true,
                 })
               }
-              onSelectSession={(s) => setSelectedSessionDetail(s)}
+              onSelectSession={(s) => setSelectedSessionDetailId(s.id)}
+              onToggleSessionMilestone={handleToggleSessionMilestone}
+              onDeleteSession={handleDeleteSession}
+              onRestoreSession={handleRestoreSession}
+              onToggleFindingMilestone={handleToggleFindingMilestone}
+              onDeleteFinding={handleDeleteFinding}
+              onRestoreFinding={handleRestoreFinding}
               onJumpToPlanner={handleJumpToPlanner}
             />
           ) : null}
