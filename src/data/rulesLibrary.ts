@@ -1,0 +1,957 @@
+import type { BaseballRule, RuleDifficulty, RuleQuizItem } from '../types';
+
+export const DIFFICULTY_META: Record<
+  RuleDifficulty,
+  {
+    label: string;
+    subtitle: string;
+    pillActive: string;
+    badgeBg: string;
+    badgeText: string;
+  }
+> = {
+  beginner: {
+    label: '入门',
+    subtitle: 'U8-U10 基础必会',
+    pillActive: 'bg-[#16A34A] text-white',
+    badgeBg: 'bg-[#EDF8F1]',
+    badgeText: 'text-[#115E30]',
+  },
+  intermediate: {
+    label: '进阶',
+    subtitle: '校队比赛实战',
+    pillActive: 'bg-[#D97706] text-white',
+    badgeBg: 'bg-[#FEF7E6]',
+    badgeText: 'text-[#92400E]',
+  },
+  pro: {
+    label: '职业',
+    subtitle: 'MLB 裁判高阶',
+    pillActive: 'bg-[#1C2D4A] text-white',
+    badgeBg: 'bg-[#EEF2F7]',
+    badgeText: 'text-[#1C2D4A]',
+  },
+};
+
+/* -------------------------------------------------------------------------- */
+/* 18 Curated 3-Tier Quiz Questions (Every question includes a vector diagram)*/
+/* -------------------------------------------------------------------------- */
+
+export const RULE_QUIZ_BANK: RuleQuizItem[] = [
+  // ============================ 入门 BEGINNER (6) ============================
+  {
+    id: 'b-walk-four-balls',
+    difficulty: 'beginner',
+    badge: '入门 · 选球基础',
+    questionTitle: '投手投出几个坏球可以保送上垒？',
+    scenario: '你站在打击区耐心选球，投手连续投偏了好几个不在好球区里的球，累积到几个坏球就能直接走上一垒？',
+    options: [
+      { id: 'A', label: 'A. 3 个坏球就能保送', isCorrect: false },
+      { id: 'B', label: 'B. 4 个坏球（四坏球保送）', isCorrect: true },
+      { id: 'C', label: 'C. 5 个坏球才能保送', isCorrect: false },
+    ],
+    correctFeedback: '答对了！4 个坏球（4 Balls）就是四坏球保送，你可以放下球棒轻松跑向一垒！',
+    wrongFeedback: '记住口诀「三好四坏」：3 个好球会三振出局，4 个坏球就会保送上垒哦。',
+    diagram: {
+      kind: 'scoreboard',
+      balls: 4,
+      strikes: 1,
+      outs: 0,
+      resultBadge: '4 个坏球亮灯 → 打者安全保送一垒 ✓',
+      resultTone: 'safe',
+      caption: '记分板上 B（坏球）集满 4 颗绿灯，击球手直接安全进占一垒。',
+    },
+  },
+  {
+    id: 'b-strikeout-three',
+    difficulty: 'beginner',
+    badge: '入门 · 好坏球',
+    questionTitle: '打者累积几个好球会被三振出局？',
+    scenario: '记分板现在已经有 2 个好球了，投手再投出一颗穿过好球区的球，打者挥棒落空，这时会怎么判？',
+    options: [
+      { id: 'A', label: 'A. 累积 3 个好球，三振出局！', isCorrect: true },
+      { id: 'B', label: 'B. 还可以再打 1 球', isCorrect: false },
+      { id: 'C', label: 'C. 打者直接保送一垒', isCorrect: false },
+    ],
+    correctFeedback: '太棒了！累积 3 个好球（3 Strikes）就是三振出局，换下一位队友上场打击。',
+    wrongFeedback: '再看看记分板：S（好球）满 3 颗灯就三振出局啦！',
+    diagram: {
+      kind: 'scoreboard',
+      balls: 1,
+      strikes: 3,
+      outs: 1,
+      resultBadge: '3 个好球亮灯 → 三振出局 OUT ✗',
+      resultTone: 'out',
+      caption: '好球（S）满 3 颗黄灯即判三振出局，O（出局灯）加 1。',
+    },
+  },
+  {
+    id: 'b-run-through-first',
+    difficulty: 'beginner',
+    badge: '入门 · 跑垒秘诀',
+    questionTitle: '全力冲过一垒垒包会被触杀吗？',
+    scenario: '你打出内野滚地球后全力冲刺，比球先踩到一垒垒包，但因为速度太快冲出了一垒后面几步：',
+    options: [
+      { id: 'A', label: 'A. 只要直线冲过并向右回垒，不会被触杀', isCorrect: true },
+      { id: 'B', label: 'B. 脚离开一垒瞬间就会被对手触杀', isCorrect: false },
+      { id: 'C', label: 'C. 必须急刹车停在垒包上才算安全', isCorrect: false },
+    ],
+    correctFeedback: '答对了！一垒是唯一可以全力冲过的垒包，只要没有试图转弯冲二垒，踩完往右减速走回一垒绝对安全！',
+    wrongFeedback: '小朋友跑一垒千万别急刹车减速！一垒允许直线冲过去，只要不向二垒拐弯就是安全的。',
+    diagram: {
+      kind: 'diamond',
+      highlightBases: ['1B'],
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 256, y: 98, label: '跑', role: 'runner' },
+      ],
+      arrows: [
+        { fromX: 168, fromY: 168, toX: 250, toY: 102, style: 'run', label: '直线全速冲过' },
+        { fromX: 226, fromY: 118, toX: 196, toY: 96, style: 'blocked', label: '别往二垒拐' },
+      ],
+      callouts: [
+        { x: 258, y: 74, text: '冲过一垒也安全 ✓', tone: 'safe' },
+      ],
+      caption: '冲向一垒要全力直线踩包并冲过，向右侧减速走回一垒不会被触杀；二、三垒则不能冲过。',
+    },
+  },
+  {
+    id: 'b-fair-vs-foul',
+    difficulty: 'beginner',
+    badge: '入门 · 场地认知',
+    questionTitle: '球打到白线外面算界内还是界外？',
+    scenario: '你用力一挥，球高高飞起后直接落在一垒白色边线外侧的草地上，裁判大喊「Foul」：',
+    options: [
+      { id: 'A', label: 'A. 算界内球，赶紧全力跑垒', isCorrect: false },
+      { id: 'B', label: 'B. 算界外球，不用跑垒，回本垒继续打', isCorrect: true },
+      { id: 'C', label: 'C. 打者直接出局', isCorrect: false },
+    ],
+    correctFeedback: '完全正确！两条白色边线之间的扇形区才是界内（Fair），落在线外就是界外球（Foul），回到打击区继续打。',
+    wrongFeedback: '看图中的两条白色边线：线内（绿色扇形）是界内球要跑垒，落到白线外就是界外球！',
+    diagram: {
+      kind: 'diamond',
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 288, y: 146, label: '界外', role: 'ball' },
+        { x: 190, y: 54, label: '界内', role: 'ball' },
+      ],
+      arrows: [
+        { fromX: 164, fromY: 170, toX: 282, toY: 148, curveY: 132, style: 'blocked', label: '落白线外' },
+        { fromX: 160, fromY: 168, toX: 188, toY: 60, curveY: 100, style: 'ball', label: '落白线内' },
+      ],
+      callouts: [
+        { x: 256, y: 172, text: '界外球 FOUL 重打', tone: 'warn' },
+        { x: 192, y: 34, text: '界内球 FAIR 快跑 ✓', tone: 'safe' },
+      ],
+      caption: '本垒延伸出的两条白色边线（含白线本身）以内为界内球，落到线外则为界外球。',
+    },
+  },
+  {
+    id: 'b-catch-fly-out',
+    difficulty: 'beginner',
+    badge: '入门 · 出局规则',
+    questionTitle: '打出的飞球没落地就被接住会怎样？',
+    scenario: '你把球打向中外野高空，球还没碰到草地，中外野手跑过去稳稳接进手套里：',
+    options: [
+      { id: 'A', label: 'A. 击球手直接接杀出局', isCorrect: true },
+      { id: 'B', label: 'B. 只要你跑得比外野手传球快就安全', isCorrect: false },
+      { id: 'C', label: 'C. 算一垒安打', isCorrect: false },
+    ],
+    correctFeedback: '答对了！无论球打在界内还是界外，只要球在落地前被守备员直接接住，击球手就立刻出局（接杀）。',
+    wrongFeedback: '记住：飞球只要还没落地就被手套稳稳接住，就算已经跑到一垒也会直接判出局哦！',
+    diagram: {
+      kind: 'diamond',
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 160, y: 38, label: '外野', role: 'fielder' },
+        { x: 160, y: 24, label: '', role: 'ball' },
+      ],
+      arrows: [
+        { fromX: 160, fromY: 168, toX: 160, toY: 44, curveY: 85, style: 'ball', label: '空中未落地' },
+      ],
+      callouts: [
+        { x: 160, y: 66, text: '空中接住 = 直接出局 OUT', tone: 'out' },
+      ],
+      caption: '球击出后尚未触地就被野手接进手套，击球手立刻接杀出局，无需再传一垒。',
+    },
+  },
+  {
+    id: 'b-score-home-plate',
+    difficulty: 'beginner',
+    badge: '入门 · 得分规则',
+    questionTitle: '在棒球场上怎么跑才能得 1 分？',
+    scenario: '你是击球手，成功把球打成安打后，要按照什么顺序踩垒包才能为球队拿下 1 分？',
+    options: [
+      { id: 'A', label: 'A. 顺时针：先跑三垒，最后回本垒', isCorrect: false },
+      { id: 'B', label: 'B. 逆时针依次踩过 一垒 → 二垒 → 三垒 → 本垒', isCorrect: true },
+      { id: 'C', label: 'C. 跑到二垒就算得 1 分', isCorrect: false },
+    ],
+    correctFeedback: '答对了！棒球永远是逆时针绕场跑：一垒 → 二垒 → 三垒 → 安全踩回本垒，球队就得 1 分！',
+    wrongFeedback: '看看图中的绿色箭头：棒球要向右先跑一垒，逆时针绕完一整圈踩回本垒才能得分！',
+    diagram: {
+      kind: 'diamond',
+      highlightBases: ['1B', '2B', '3B', 'HOME'],
+      arrows: [
+        { fromX: 170, fromY: 168, toX: 220, toY: 128, style: 'run' },
+        { fromX: 218, fromY: 114, toX: 168, toY: 78, style: 'run' },
+        { fromX: 152, fromY: 78, toX: 102, toY: 114, style: 'run' },
+        { fromX: 102, fromY: 128, toX: 150, toY: 168, style: 'run', label: '回本垒 +1分' },
+      ],
+      callouts: [
+        { x: 160, y: 40, text: '逆时针绕场一圈 = 得 1 分 ✓', tone: 'safe' },
+      ],
+      caption: '按逆时针依次踩过一垒、二垒、三垒，最后安全踩到本垒板即记 1 分。',
+    },
+  },
+
+  // ========================== 进阶 INTERMEDIATE (6) ==========================
+  {
+    id: 'i-force-vs-tag',
+    difficulty: 'intermediate',
+    badge: '进阶 · 守备判断',
+    questionTitle: '封杀和触杀到底有什么区别？',
+    scenario: '现在只有一垒有人，击球手打出内野滚地球，一垒跑者必须强迫往二垒跑。二垒手接到球后怎么做最快让一垒跑者出局？',
+    options: [
+      { id: 'A', label: 'A. 只要拿球踩住二垒垒包就算封杀出局', isCorrect: true },
+      { id: 'B', label: 'B. 必须追上去用手套碰到跑者身体', isCorrect: false },
+      { id: 'C', label: 'C. 必须先把球传回投手丘', isCorrect: false },
+    ],
+    correctFeedback: '完全正确！因为后面击球手要占一垒，一垒跑者「被迫」必须进二垒，守备员只需拿球踩二垒包就是封杀！',
+    wrongFeedback: '记住：只要是被后面队友「挤着必须跑」的强迫进垒，踩垒包就行（封杀），不用去追人触杀！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B'],
+      highlightBases: ['2B'],
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 124, y: 92, label: '游击', role: 'fielder' },
+        { x: 160, y: 74, label: '二垒', role: 'fielder' },
+      ],
+      arrows: [
+        { fromX: 166, fromY: 168, toX: 218, toY: 128, style: 'run', label: '打者占一垒' },
+        { fromX: 218, fromY: 116, toX: 172, toY: 82, style: 'run', label: '被迫跑二垒' },
+        { fromX: 132, fromY: 88, toX: 152, toY: 78, style: 'throw', label: '传二垒' },
+      ],
+      callouts: [
+        { x: 160, y: 42, text: '拿球踩二垒包 = 直接封杀 OUT', tone: 'out' },
+      ],
+      caption: '强迫进垒状态（Force Play）下，野手持球踩目标垒包即可封杀，无需触碰跑者身体。',
+    },
+  },
+  {
+    id: 'i-tag-up',
+    difficulty: 'intermediate',
+    badge: '进阶 · 跑垒时机',
+    questionTitle: '高飞球被接杀后，垒上跑者怎么安全进垒？',
+    scenario: '1 出局、二垒有人，队友打出一记深远右外野高飞球。二垒跑者想趁机冲向三垒，什么时候才能起跑？',
+    options: [
+      { id: 'A', label: 'A. 球一打出就马上冲向三垒', isCorrect: false },
+      { id: 'B', label: 'B. 等外野手手套碰到球的那一刻之后，踩稳二垒再起跑', isCorrect: true },
+      { id: 'C', label: 'C. 高飞球接杀后跑者绝对不能推进', isCorrect: false },
+    ],
+    correctFeedback: '答对了！这就是经典「Tag Up 再踩垒」战术：脚贴着二垒包，看到球进外野手手套的瞬间马上全力冲三垒！',
+    wrongFeedback: '如果提前离开二垒，外野手接球后直接把球传回二垒踩包，二垒跑者就会被判提前离垒出局！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['2B'],
+      highlightBases: ['2B', '3B'],
+      points: [
+        { x: 266, y: 58, label: '右外', role: 'fielder' },
+        { x: 266, y: 42, label: '接住!', role: 'ball' },
+      ],
+      arrows: [
+        { fromX: 160, fromY: 170, toX: 260, toY: 54, curveY: 74, style: 'ball', label: '深远高飞球' },
+        { fromX: 150, fromY: 80, toX: 102, toY: 116, style: 'run', label: '球进手套再跑' },
+      ],
+      callouts: [
+        { x: 160, y: 40, text: '先踩稳 2B → 接球瞬间冲 3B ✓', tone: 'safe' },
+      ],
+      caption: '外野手手套触球的瞬间，二垒跑者脚踏原垒包再起跑（Tag Up），即可合法推进三垒。',
+    },
+  },
+  {
+    id: 'i-strike-zone-edges',
+    difficulty: 'intermediate',
+    badge: '进阶 · 好球带',
+    questionTitle: '只擦到好球区最边缘的球算好球吗？',
+    scenario: '投手投出一颗精准的外角低球，球体只有一小半擦过好球区右下角边线，打者没挥棒，裁判应该怎么判？',
+    options: [
+      { id: 'A', label: 'A. 算好球！只要有任何一部分擦过好球区就是好球', isCorrect: true },
+      { id: 'B', label: 'B. 算坏球，整颗球必须完全在框内才算好球', isCorrect: false },
+      { id: 'C', label: 'C. 擦边球一律重投', isCorrect: false },
+    ],
+    correctFeedback: '答对了！好球区是本垒板上方的立体空间，只要球的任意一点擦过边界就是好球，所以两好球后边角球一定要积极出棒保护！',
+    wrongFeedback: '看下面的好球区矢量图：哪怕只有一点点擦到绿色边框，裁判也会喊「Strike 好球」！',
+    diagram: {
+      kind: 'strike-zone',
+      pitches: [
+        { x: 212, y: 128, label: '擦角好球 ✓', result: 'strike' },
+        { x: 248, y: 105, label: '明显坏球 ✗', result: 'ball' },
+      ],
+      callouts: [
+        { x: 180, y: 24, text: '球体擦到绿框边界 = 好球 STRIKE', tone: 'safe' },
+      ],
+      caption: '好球区宽度等于本垒板，高度在膝盖上沿至胸部字母下缘之间，擦边即判好球。',
+    },
+  },
+  {
+    id: 'i-hit-by-pitch',
+    difficulty: 'intermediate',
+    badge: '进阶 · 触身球',
+    questionTitle: '投球砸到打者身上（非故意迎球）怎么判？',
+    scenario: '投手投出一颗内角偏高的失投球，打者躲闪不及被砸到了手臂护具，这时裁判怎么判？',
+    options: [
+      { id: 'A', label: 'A. 只记 1 个坏球，继续打击', isCorrect: false },
+      { id: 'B', label: 'B. 触身球（HBP），打者直接安全保送上一垒', isCorrect: true },
+      { id: 'C', label: 'C. 如果砸到衣服不算，必须砸到肉才保送', isCorrect: false },
+    ],
+    correctFeedback: '完全正确！只要打者没有挥棒也没有故意伸身体去挡球，哪怕只擦到宽松球衣也算触身球，立刻保送一垒！',
+    wrongFeedback: '记住：非挥棒状态下，投球碰到打者身体或球衣都算触身球，直接安全上一垒。',
+    diagram: {
+      kind: 'strike-zone',
+      pitches: [
+        { x: 104, y: 84, label: '触身 HBP', result: 'hbp' },
+      ],
+      callouts: [
+        { x: 180, y: 24, text: '擦到身体/球衣 → 直接保送一垒 ✓', tone: 'warn' },
+      ],
+      caption: '打者未挥棒且未故意迎球时被投球击中（含擦到球衣），即判死球并保送一垒。',
+    },
+  },
+  {
+    id: 'i-bases-loaded-walk',
+    difficulty: 'intermediate',
+    badge: '进阶 · 满垒局面',
+    questionTitle: '满垒时选到四坏球保送会得分吗？',
+    scenario: '一、二、三垒全部站满队友（满垒），打者耐心选到第 4 个坏球获得保送，三垒上的跑者会怎样？',
+    options: [
+      { id: 'A', label: 'A. 三垒跑者原地不动，打者回到本垒', isCorrect: false },
+      { id: 'B', label: 'B. 所有跑者各进一垒，三垒跑者直接走回本垒得 1 分！', isCorrect: true },
+      { id: 'C', label: 'C. 三垒跑者会被挤出局', isCorrect: false },
+    ],
+    correctFeedback: '太聪明了！满垒保送时每位跑者都被顺次往前推一个垒，三垒跑者轻松走回本垒免费拿 1 分！',
+    wrongFeedback: '满垒四坏球是最开心的送分时刻：打者上一垒，把前面三个垒的队友都往前推一格，三垒直接回本垒得分！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B', '2B', '3B'],
+      highlightBases: ['HOME'],
+      points: [{ x: 160, y: 174, label: '打', role: 'batter' }],
+      arrows: [
+        { fromX: 170, fromY: 168, toX: 218, toY: 128, style: 'run' },
+        { fromX: 218, fromY: 114, toX: 168, toY: 78, style: 'run' },
+        { fromX: 152, fromY: 78, toX: 102, toY: 114, style: 'run' },
+        { fromX: 102, fromY: 128, toX: 150, toY: 168, style: 'run', label: '挤回 +1分!' },
+      ],
+      callouts: [
+        { x: 160, y: 36, text: '满垒四坏球 → 全员推进 1 垒得分 ✓', tone: 'safe' },
+      ],
+      caption: '满垒状态下保送打者，1B→2B、2B→3B、3B→本垒，直接免费得到 1 分。',
+    },
+  },
+  {
+    id: 'i-foul-with-two-strikes',
+    difficulty: 'intermediate',
+    badge: '进阶 · 两好球战术',
+    questionTitle: '已经两好球了，挥棒打出界外球会三振吗？',
+    scenario: '记分板现在是 2 坏球 2 好球，打者全力挥棒把一颗难打的内角球擦出界外（未被接杀）：',
+    options: [
+      { id: 'A', label: 'A. 不会三振！依然维持 2 好球继续打', isCorrect: true },
+      { id: 'B', label: 'B. 记第 3 个好球直接三振出局', isCorrect: false },
+      { id: 'C', label: 'C. 坏球数会清零', isCorrect: false },
+    ],
+    correctFeedback: '答对了！正常挥棒打出的界外球（没被接杀）永远不会变成第 3 好球，所以职业打者常用缠斗界外球消耗投手体力！',
+    wrongFeedback: '正常挥棒下，前两个好球时界外球计好球，但到了 2 好球以后，普通界外球不会让你三振出局！',
+    diagram: {
+      kind: 'scoreboard',
+      balls: 2,
+      strikes: 2,
+      outs: 0,
+      resultBadge: '2 好球后普通挥棒界外 → 维持 2 好球继续打 ✓',
+      resultTone: 'safe',
+      caption: '2 好球时正常挥棒打成未接杀的界外球，好球灯停留在 2 颗不增加（触击短打除外）。',
+    },
+  },
+
+  // ============================== 职业 PRO (6) ===============================
+  {
+    id: 'p-infield-fly',
+    difficulty: 'pro',
+    badge: '职业 · 防双杀判罚',
+    questionTitle: '内野高飞球（Infield Fly）怎么判？',
+    scenario: '0 出局、一二垒有人时，打者把球高高打在内野上空，游击手轻松站好位，裁判立刻举手喊「Infield Fly」：',
+    options: [
+      { id: 'A', label: 'A. 击球手自动出局，跑者可安全留在原垒（若想进垒需冒风险）', isCorrect: true },
+      { id: 'B', label: 'B. 必须等游击手接住球才算打者出局', isCorrect: false },
+      { id: 'C', label: 'C. 一二垒跑者必须强迫往前跑', isCorrect: false },
+    ],
+    correctFeedback: '职业级判断！这是为了防止守备方故意漏接制造「假双杀」，裁判提前判打者出局，直接解除跑者的强迫进垒压力！',
+    wrongFeedback: '想一想：如果没有这条规则，游击手故意不接球让球落地再传三垒、二垒，就能轻松把跑者双杀！所以裁判直接判打者出局保护进攻方。',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B', '2B'],
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 128, y: 98, label: '游击', role: 'fielder' },
+        { x: 132, y: 60, label: '高飞球', role: 'ball' },
+      ],
+      arrows: [
+        { fromX: 160, fromY: 166, toX: 132, toY: 68, curveY: 70, style: 'ball', label: '内野高飞' },
+      ],
+      callouts: [
+        { x: 160, y: 30, text: '裁判喊 Infield Fly → 打者自动出局', tone: 'out' },
+        { x: 246, y: 90, text: '跑者可安心留垒 ✓', tone: 'safe' },
+      ],
+      caption: '低于 2 出局且一二垒（或满垒）有人时，内野可轻松接捕的高飞球直接判打者出局，防止守方故意漏接双杀。',
+    },
+  },
+  {
+    id: 'p-dropped-third-strike',
+    difficulty: 'pro',
+    badge: '职业 · 不死三振',
+    questionTitle: '捕手漏接第三好球，何时能触发「不死三振」？',
+    scenario: '2 出局、一二垒都有人，打者挥空第 3 个好球，但球落地弹开，捕手没接稳球滚到了本垒后方：',
+    options: [
+      { id: 'A', label: 'A. 2 出局时无论一垒有没有人，打者都能立刻冲向一垒！', isCorrect: true },
+      { id: 'B', label: 'B. 因为一垒有人，打者直接三振出局不能跑', isCorrect: false },
+      { id: 'C', label: 'C. 打者只能等二垒跑者起跑后才能跑', isCorrect: false },
+    ],
+    correctFeedback: '满分！牢记两条触发条件：① 小于 2 出局且「一垒无人」；② 「2 出局」时不管一垒有没有人都可以抢跑一垒！',
+    wrongFeedback: '只差一点点：一垒有人会限制「小于 2 出局」的情况，但「2 出局」时任何情况只要捕手漏接第三球都能抢跑一垒！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B', '2B'],
+      highlightBases: ['1B'],
+      points: [
+        { x: 160, y: 174, label: '打', role: 'batter' },
+        { x: 130, y: 186, label: '漏球!', role: 'ball' },
+        { x: 148, y: 188, label: '捕手', role: 'fielder' },
+      ],
+      arrows: [
+        { fromX: 168, fromY: 168, toX: 218, toY: 128, style: 'run', label: '立刻抢跑 1B!' },
+        { fromX: 154, fromY: 182, toX: 214, toY: 132, style: 'throw', label: '捕手捡球快传' },
+      ],
+      callouts: [
+        { x: 160, y: 36, text: '2 出局捕手漏接第 3 好球 → 快冲一垒 ✓', tone: 'warn' },
+      ],
+      caption: '满足「一垒无人」或「2 出局」任一条件时，第三好球落地未接稳即触发不死三振，打者可冲向一垒。',
+    },
+  },
+  {
+    id: 'p-bunt-foul-two-strikes',
+    difficulty: 'pro',
+    badge: '职业 · 短打细则',
+    questionTitle: '两好球后「触击短打」点出界外怎么判？',
+    scenario: '记分板已经是 2 个好球了，打者摆出短打姿势想触击偷点，结果把球点出了三垒边线外：',
+    options: [
+      { id: 'A', label: 'A. 和普通挥棒一样，继续维持 2 好球', isCorrect: false },
+      { id: 'B', label: 'B. 立刻判第 3 好球三振出局！', isCorrect: true },
+      { id: 'C', label: 'C. 裁判警告一次后重打', isCorrect: false },
+    ],
+    correctFeedback: '职业级细节！普通挥棒界外不会三振，但「触击短打」在两好球后点出界外会直接三振出局，防止打者无限拖延比赛！',
+    wrongFeedback: '这正是职业棒球最容易搞混的一条：2 好球后「正常挥棒」界外不三振，但「触击短打」点界外直接三振！',
+    diagram: {
+      kind: 'scoreboard',
+      balls: 1,
+      strikes: 3,
+      outs: 1,
+      resultBadge: '2 好球后触击点界外 → 直接三振出局 OUT ✗',
+      resultTone: 'out',
+      caption: '为了防止用短打无限磨球，规则规定两好球后触击界外直接判三振出局。',
+    },
+  },
+  {
+    id: 'p-balk-runner-advance',
+    difficulty: 'pro',
+    badge: '职业 · 投手犯规',
+    questionTitle: '垒上有人时投手做假动作被吹 Balk 怎么判？',
+    scenario: '二垒有跑者，投手踏上投手板做出准备投球的动作后，突然中途停顿假装牵制欺骗跑者，裁判大喊「Balk（投手犯规）」：',
+    options: [
+      { id: 'A', label: 'A. 判为死球，垒上所有跑者免费向前推进 1 个垒包', isCorrect: true },
+      { id: 'B', label: 'B. 打者直接保送一垒', isCorrect: false },
+      { id: 'C', label: 'C. 仅记 1 个坏球，跑者不动', isCorrect: false },
+    ],
+    correctFeedback: '太专业了！投手在投手板上不能用欺骗性停顿晃骗跑者，一旦被判 Balk，所有垒上跑者免费进 1 个垒（三垒跑者直接得分）！',
+    wrongFeedback: '记住 Balk 的判罚核心：保护垒上跑者不被假动作欺骗，所以「所有垒上跑者前进一垒」，打者继续打击！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['2B'],
+      highlightBases: ['3B'],
+      points: [
+        { x: 160, y: 126, label: '投手', role: 'fielder' },
+      ],
+      arrows: [
+        { fromX: 150, fromY: 80, toX: 102, toY: 116, style: 'run', label: '免费进一垒!' },
+      ],
+      callouts: [
+        { x: 160, y: 34, text: '投手犯规 BALK → 垒上跑者全员进 1 垒 ✓', tone: 'warn' },
+      ],
+      caption: '垒上有人时投手在投手板做出欺骗性停顿或违规牵制，判 Balk，所有垒上跑者无条件进一垒。',
+    },
+  },
+  {
+    id: 'p-ground-rule-double',
+    difficulty: 'pro',
+    badge: '职业 · 场地规则',
+    questionTitle: '球先在界内落地，再弹跳越过外野全垒打墙怎么判？',
+    scenario: '一垒有人，打者轰出一记深远平飞球，球先砸在界内草皮上，然后高高弹起越过了外野围墙：',
+    options: [
+      { id: 'A', label: 'A. 算本垒打，全员得分', isCorrect: false },
+      { id: 'B', label: 'B. 场地二垒安打，打者与跑者一律推进 2 个垒包', isCorrect: true },
+      { id: 'C', label: 'C. 算界外球重打', isCorrect: false },
+    ],
+    correctFeedback: '漂亮！球落地后再弹过外野墙叫做「场地规则二垒打（Ground-Rule Double）」，打者上二垒，一垒跑者进到三垒！',
+    wrongFeedback: '直接飞越全垒打墙才是本垒打；如果先在场内弹地一次再跳出墙外，就是自动推进 2 个垒的「场地二垒打」。',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B'],
+      highlightBases: ['2B', '3B'],
+      points: [
+        { x: 240, y: 42, label: '落地弹过墙', role: 'ball' },
+      ],
+      arrows: [
+        { fromX: 160, fromY: 170, toX: 230, toY: 62, curveY: 118, style: 'ball' },
+        { fromX: 230, fromY: 62, toX: 266, toY: 20, curveY: 30, style: 'ball', label: '弹过围墙' },
+        { fromX: 218, fromY: 116, toX: 102, toY: 116, curveY: 62, style: 'run', label: '1B → 3B' },
+      ],
+      callouts: [
+        { x: 112, y: 34, text: '场地二垒打：一律推进 2 垒 ✓', tone: 'safe' },
+      ],
+      caption: '界内球先着地再弹跳越过外野围墙，记为死球二垒打：打者站二垒，一垒跑者进三垒。',
+    },
+  },
+  {
+    id: 'p-timing-play',
+    difficulty: 'pro',
+    badge: '职业 · 时间判分',
+    questionTitle: '2 出局时，三垒跑者先踩本垒才发生第三出局算得分吗？',
+    scenario: '2 出局、一三垒有人，打者击出外野安打：三垒跑者已经率先踩回本垒，但1秒后一垒跑者在抢冲三垒时被野手「触杀」造成第 3 出局：',
+    options: [
+      { id: 'A', label: 'A. 得分有效！因为第 3 出局是非封杀（触杀）且晚于踩本垒', isCorrect: true },
+      { id: 'B', label: 'B. 只要发生第 3 出局，这一球的得分一律取消', isCorrect: false },
+      { id: 'C', label: 'C. 要看裁判心情决定', isCorrect: false },
+    ],
+    correctFeedback: '殿堂级裁判水准！第 3 出局只要不是「打者在一垒出局」或「强迫封杀」，谁先踩本垒就按时间判定（Timing Play），得分有效！',
+    wrongFeedback: '记住区分：如果是「封杀」造成的第 3 出局则不得分；如果是「非封杀触杀」且跑者更早踩本垒，这 1 分是有效的！',
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['3B'],
+      highlightBases: ['HOME'],
+      points: [
+        { x: 96, y: 104, label: '触杀!', role: 'fielder' },
+        { x: 112, y: 92, label: '跑', role: 'runner' },
+      ],
+      arrows: [
+        { fromX: 98, fromY: 128, toX: 152, toY: 170, style: 'run', label: '① 先踩本垒' },
+        { fromX: 154, fromY: 78, toX: 116, toY: 96, style: 'blocked', label: '② 后被触杀' },
+      ],
+      callouts: [
+        { x: 160, y: 34, text: '非封杀第3出局：先踩本垒 = 得分有效 ✓', tone: 'safe' },
+      ],
+      caption: '时间判分（Timing Play）：第 3 出局若为非强迫触杀且晚于跑者踏本垒，本垒得分照常计算。',
+    },
+  },
+];
+
+/* -------------------------------------------------------------------------- */
+/* 24 Curated Progressive Rules (4 Waves x 6 Rules, each with SVG diagram)    */
+/* -------------------------------------------------------------------------- */
+
+export const RULE_LIBRARY_CATALOG: BaseballRule[] = [
+  // ========================== WAVE 1 · 入门启蒙 (6) ==========================
+  {
+    id: 'force-vs-tag',
+    category: 'baserunning',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '封杀 vs 触杀',
+    summary: '强迫进垒只需持球踩垒包，非强迫进垒需要用手套触碰跑垒员。',
+    example: '一垒有人打者击出滚地球时，一垒跑者被迫冲向二垒，守备员踩二垒包即构成封杀。',
+    icon: 'check',
+    mastered: true,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-force-vs-tag')!.diagram,
+  },
+  {
+    id: 'run-through-first-rule',
+    category: 'baserunning',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '冲过一垒安全区',
+    summary: '冲一垒允许全速直线冲过垒包，只要不向二垒拐弯就不会被触杀。',
+    example: '击出内野滚地球后全力跑过一垒白线，再向右减速走回垒包，千万别提前刹车。',
+    icon: 'sprint',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'b-run-through-first')!.diagram,
+  },
+  {
+    id: 'counter-clockwise-score',
+    category: 'baserunning',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '逆时针绕场得分',
+    summary: '依次踩过一垒、二垒、三垒并安全回到本垒，即可为球队得 1 分。',
+    example: '记得每次踩垒都要脚踏实垒包，漏踩垒包会被防守方补踩判出局。',
+    icon: 'sprint',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'b-score-home-plate')!.diagram,
+  },
+  {
+    id: 'strike-zone',
+    category: 'pitching',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '好球区范围',
+    summary: '本垒板宽度内，从膝盖上沿到胸部字母下缘之间的立体空间。',
+    example: '只要投出的球有任何一部分擦过好球区的边角，裁判就会判好球。',
+    icon: 'zone',
+    mastered: true,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-strike-zone-edges')!.diagram,
+  },
+  {
+    id: 'four-balls-walk-rule',
+    category: 'pitching',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '三好四坏（三振与保送）',
+    summary: '累积 3 个好球三振出局，选满 4 个坏球获得四坏球保送一垒。',
+    example: '站上打击区保持耐心，不在好球区里的球果断放掉，也能帮球队轻松上垒。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'b-walk-four-balls')!.diagram,
+  },
+  {
+    id: 'fair-vs-foul-rule',
+    category: 'pitching',
+    difficulty: 'beginner',
+    wave: 1,
+    title: '界内球与界外球',
+    summary: '本垒延伸出的两条白线以内（含压线）为界内球，落到线外为界外球。',
+    example: '高飞球落到界外草地不用跑垒，直接回到打击区准备下一球。',
+    icon: 'zone',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'b-fair-vs-foul')!.diagram,
+  },
+
+  // ========================== WAVE 2 · 进阶实战 (6) ==========================
+  {
+    id: 'tag-up-rule',
+    category: 'baserunning',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '高飞球再踩垒 (Tag Up)',
+    summary: '外野接杀高飞球后，跑垒员必须在球碰手套后踩稳原垒包再起跑。',
+    example: '如果跑垒员提前离垒冲刺，野手把球传回原垒包踩垒即判出局。',
+    icon: 'sprint',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-tag-up')!.diagram,
+  },
+  {
+    id: 'bases-loaded-walk-rule',
+    category: 'baserunning',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '满垒保送挤回得分',
+    summary: '一二三垒全满时获得四坏球或触身球，三垒跑者直接走回本垒得 1 分。',
+    example: '满垒时打者更要沉住气选球，不要追打偏高或偏低的坏球。',
+    icon: 'check',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-bases-loaded-walk')!.diagram,
+  },
+  {
+    id: 'fly-ball-catch-out',
+    category: 'baserunning',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '空中接杀直接出局',
+    summary: '击出的球尚未落地就被野手稳稳接住，击球手立刻出局。',
+    example: '不管是界内还是界外区域，只要野手在落地前接稳高飞球就算接杀。',
+    icon: 'check',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'b-catch-fly-out')!.diagram,
+  },
+  {
+    id: 'hit-by-pitch-rule',
+    category: 'pitching',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '触身球保送 (HBP)',
+    summary: '打者未挥棒且未故意迎球时被投球击中身体或球衣，直接保送一垒。',
+    example: '遇到内角近身球应主动转身背对来球保护胸部，被擦到球衣也算触身球。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-hit-by-pitch')!.diagram,
+  },
+  {
+    id: 'two-strike-foul-rule',
+    category: 'pitching',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '两好球缠斗界外不三振',
+    summary: '两好球后正常挥棒打出未接杀的界外球，好球数停留在 2 颗不三振。',
+    example: '面对棘手的边角变化球，两好球后可以稍微握短球棒把球碰成界外等待好球。',
+    icon: 'zone',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'i-foul-with-two-strikes')!.diagram,
+  },
+  {
+    id: 'pitch-count-rest-rule',
+    category: 'pitching',
+    difficulty: 'intermediate',
+    wave: 2,
+    title: '少年棒球护臂用球限制',
+    summary: 'U10 单日投球超过 20 球需按 Pitch Smart 阶梯强制休养 1～4 天。',
+    example: '单日投 36～50 球必须完整休息 2 天，保护生长板免受肩肘伤病。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: {
+      kind: 'scoreboard',
+      balls: 2,
+      strikes: 1,
+      outs: 0,
+      resultBadge: 'U10 单日上限 75 球 · 投完按梯次强制休养 ✓',
+      resultTone: 'safe',
+      caption: 'U10 阶梯：1-20球休0天、21-35球休1天、36-50球休2天、51-65球休3天。',
+    },
+  },
+
+  // ========================== WAVE 3 · 职业裁判 (6) ==========================
+  {
+    id: 'infield-fly-rule',
+    category: 'baserunning',
+    difficulty: 'pro',
+    wave: 3,
+    title: '内野高飞球 (Infield Fly)',
+    summary: '少于 2 出局且一二垒或满垒有人，内野易接高飞球裁判直接判打者出局。',
+    example: '防止防守方故意漏接造成强迫双杀，跑者可安心留在原垒包。',
+    icon: 'check',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-infield-fly')!.diagram,
+  },
+  {
+    id: 'ground-rule-double-rule',
+    category: 'baserunning',
+    difficulty: 'pro',
+    wave: 3,
+    title: '场地规则二垒安打',
+    summary: '界内球先落地再弹跳越过外野全垒打墙，所有打者与跑者一律推进 2 垒。',
+    example: '一垒有人时打出弹跳越墙球，一垒跑者进三垒，打者安全站上二垒。',
+    icon: 'sprint',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-ground-rule-double')!.diagram,
+  },
+  {
+    id: 'timing-play-rule',
+    category: 'baserunning',
+    difficulty: 'pro',
+    wave: 3,
+    title: '时间判分 (Timing Play)',
+    summary: '2 出局时若第 3 出局为非封杀触杀，且队友更早踩回本垒，得分有效。',
+    example: '三垒跑者一定要全力冲回本垒，不要回头看身后队友是否被夹杀！',
+    icon: 'sprint',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-timing-play')!.diagram,
+  },
+  {
+    id: 'uncaught-third-strike',
+    category: 'pitching',
+    difficulty: 'pro',
+    wave: 3,
+    title: '不死三振规则',
+    summary: '两好球后捕手没接稳第三球，且满足一垒无人或 2 出局时，打者可冲一垒。',
+    example: '2 出局时即使满垒，只要捕手漏接第三好球，打者依然可以抢跑一垒。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-dropped-third-strike')!.diagram,
+  },
+  {
+    id: 'two-strike-bunt-foul-rule',
+    category: 'pitching',
+    difficulty: 'pro',
+    wave: 3,
+    title: '两好球触击界外三振',
+    summary: '两好球时用触击短打把球点出界外，直接判定第 3 好球三振出局。',
+    example: '所以战术短打若两球没点进界内，第三球通常要改为正常挥棒。',
+    icon: 'zone',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-bunt-foul-two-strikes')!.diagram,
+  },
+  {
+    id: 'balk-rule',
+    category: 'pitching',
+    difficulty: 'pro',
+    wave: 3,
+    title: '投手犯规 (Balk)',
+    summary: '垒上有人时投手在投手板做假动作欺骗跑者，所有垒上跑者免费进 1 垒。',
+    example: '踏板后必须连贯完成投球或先向后退离投手板再转身，切忌中途犹豫停顿。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: RULE_QUIZ_BANK.find((q) => q.id === 'p-balk-runner-advance')!.diagram,
+  },
+
+  // ========================== WAVE 4 · 高阶拓展 (6) ==========================
+  {
+    id: 'double-play-rule',
+    category: 'baserunning',
+    difficulty: 'intermediate',
+    wave: 4,
+    title: '内野双杀配合 (6-4-3)',
+    summary: '少于 2 出局一垒有人打出滚地球，游击→二垒→一垒连续抓下两个出局数。',
+    example: '跑者要积极滑向二垒，打者则要全力冲刺一垒破坏双杀节奏。',
+    icon: 'check',
+    mastered: false,
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['1B'],
+      highlightBases: ['2B', '1B'],
+      points: [
+        { x: 122, y: 92, label: '游击', role: 'fielder' },
+        { x: 160, y: 74, label: '二垒', role: 'fielder' },
+        { x: 226, y: 122, label: '一垒', role: 'fielder' },
+      ],
+      arrows: [
+        { fromX: 130, fromY: 88, toX: 152, toY: 78, style: 'throw', label: '① 6→4' },
+        { fromX: 168, fromY: 80, toX: 218, toY: 116, style: 'throw', label: '② 4→3' },
+      ],
+      callouts: [
+        { x: 160, y: 36, text: '一次进攻连抓 2 出局 = 双杀!', tone: 'out' },
+      ],
+      caption: '游击(6)传二垒(4)封杀一垒跑者，再快传一垒(3)封杀打者，即经典 6-4-3 双杀。',
+    },
+  },
+  {
+    id: 'sacrifice-fly-rule',
+    category: 'baserunning',
+    difficulty: 'intermediate',
+    wave: 4,
+    title: '牺牲高飞球 (Sac Fly)',
+    summary: '少于 2 出局三垒有人，打出深远外野高飞球虽被接杀，但护送三垒队友得分。',
+    example: '牺牲飞球不算击球手打击率里的失败打数，还能赢得宝贵的 1 分打点！',
+    icon: 'sprint',
+    mastered: false,
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['3B'],
+      highlightBases: ['HOME'],
+      points: [
+        { x: 160, y: 34, label: '中外', role: 'fielder' },
+      ],
+      arrows: [
+        { fromX: 160, fromY: 168, toX: 160, toY: 44, curveY: 80, style: 'ball', label: '深远高飞' },
+        { fromX: 100, fromY: 128, toX: 152, toY: 170, style: 'run', label: '接球后冲本垒' },
+      ],
+      callouts: [
+        { x: 238, y: 76, text: '打者出局换 1 分打点 ✓', tone: 'safe' },
+      ],
+      caption: '三垒跑者在球进外野手手套瞬间踩垒起跑冲回本垒，称为高飞牺牲打。',
+    },
+  },
+  {
+    id: 'obstruction-vs-interference',
+    category: 'baserunning',
+    difficulty: 'pro',
+    wave: 4,
+    title: '妨碍跑垒 vs 妨碍守备',
+    summary: '无球野手挡住跑垒路径算妨碍跑垒（保送进垒）；跑者撞正在接球的野手算妨碍守备（出局）。',
+    example: '记住口诀：「有球野手路权大，无球野手要让道」。',
+    icon: 'check',
+    mastered: false,
+    diagram: {
+      kind: 'diamond',
+      highlightBases: ['2B'],
+      points: [
+        { x: 192, y: 98, label: '野手', role: 'fielder' },
+        { x: 208, y: 110, label: '跑', role: 'runner' },
+      ],
+      arrows: [
+        { fromX: 214, fromY: 114, toX: 168, toY: 80, style: 'run', label: '跑垒路径' },
+      ],
+      callouts: [
+        { x: 160, y: 36, text: '有球野手优先 · 无球不可挡路', tone: 'warn' },
+      ],
+      caption: '野手在未持球且非接球瞬间阻挡跑垒线即构成妨碍跑垒，裁判会给予跑者安全进垒权。',
+    },
+  },
+  {
+    id: 'intentional-walk-rule',
+    category: 'pitching',
+    difficulty: 'pro',
+    wave: 4,
+    title: '故意四坏保送 (IBB)',
+    summary: '面对强打者时，教练可直接向裁判示意免投球保送打者上一垒，策略性抓下一棒。',
+    example: '二三垒有人且一垒空着时，故意保送对方强打可制造满垒每个垒都能封杀的局面。',
+    icon: 'baseball',
+    mastered: false,
+    diagram: {
+      kind: 'diamond',
+      occupiedBases: ['2B', '3B'],
+      highlightBases: ['1B'],
+      points: [{ x: 160, y: 174, label: '强打', role: 'batter' }],
+      arrows: [
+        { fromX: 168, fromY: 168, toX: 218, toY: 128, style: 'run', label: '直接保送 1B' },
+      ],
+      callouts: [
+        { x: 160, y: 34, text: '战略填满一垒 → 全垒皆可封杀', tone: 'info' },
+      ],
+      caption: '现代棒球允许教练直接向主审示意故意四坏球，打者免投球直接进占一垒。',
+    },
+  },
+  {
+    id: 'check-swing-rule',
+    category: 'pitching',
+    difficulty: 'intermediate',
+    wave: 4,
+    title: '出棒过半判定 (Check Swing)',
+    summary: '打者收棒刹车时，若球棒棒头明显越过本垒板前缘仍会被判挥棒好球。',
+    example: '主审看不清时可指向一垒审（右打）或三垒审（左打）协助裁决是否出棒过半。',
+    icon: 'zone',
+    mastered: false,
+    diagram: {
+      kind: 'strike-zone',
+      pitches: [
+        { x: 180, y: 152, label: '诱饵坏球', result: 'ball' },
+      ],
+      callouts: [
+        { x: 180, y: 26, text: '棒头未过半 = 坏球 · 过半 = 挥棒好球', tone: 'info' },
+      ],
+      caption: '收棒时控制手腕不让棒头扫过本垒板前方，即可避免被判出棒过半记好球。',
+    },
+  },
+  {
+    id: 'appeal-missed-base',
+    category: 'pitching',
+    difficulty: 'pro',
+    wave: 4,
+    title: '漏踩垒包促请裁决',
+    summary: '若跑者绕垒时漏踩垒包，防守方在下一球投出前持球补踩该垒并示意裁判即可判出局。',
+    example: '打长打时别光顾着看球飞多远，眼角余光一定要确认踩实每个垒包内角！',
+    icon: 'zone',
+    mastered: false,
+    diagram: {
+      kind: 'diamond',
+      highlightBases: ['2B'],
+      points: [
+        { x: 160, y: 74, label: '二垒', role: 'fielder' },
+        { x: 120, y: 98, label: '漏踩!', role: 'runner' },
+      ],
+      arrows: [
+        { fromX: 218, fromY: 116, toX: 126, toY: 100, curveY: 84, style: 'blocked', label: '绕过没踩到' },
+      ],
+      callouts: [
+        { x: 160, y: 34, text: '守方补踩促请裁决 → 判出局 OUT', tone: 'out' },
+      ],
+      caption: '跑者漏踩垒包并非自动出局，防守方持球踩该垒包并向裁判申诉（Appeal）即判出局。',
+    },
+  },
+];
+
+export const INITIAL_WAVE_RULES: BaseballRule[] = RULE_LIBRARY_CATALOG.filter(
+  (r) => r.wave === 1,
+);
+
+export function getNextCuratedRuleWave(
+  seenRuleIds: string[],
+  waveSize = 6,
+): BaseballRule[] {
+  const seen = new Set(seenRuleIds);
+  const unseen = RULE_LIBRARY_CATALOG.filter((r) => !seen.has(r.id));
+  return unseen.slice(0, waveSize).map((r) => ({ ...r, mastered: false }));
+}

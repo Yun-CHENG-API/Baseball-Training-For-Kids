@@ -1,5 +1,4 @@
 import type {
-  BaseballRule,
   BattingRound,
   DailyDrill,
   FormFinding,
@@ -8,10 +7,13 @@ import type {
   PitchingDrill,
   ProBreakdown,
   RecordedSession,
-  RuleQuizItem,
   TrainingCheckIn,
 } from '../types';
 import { addDaysToDateKey, toLocalDateKey } from '../utils/pitchSmart';
+export {
+  RULE_QUIZ_BANK as RULE_QUIZZES,
+  INITIAL_WAVE_RULES as INITIAL_RULES,
+} from './rulesLibrary';
 
 export function buildInitialPitchLogs(): PitchLogEntry[] {
   const today = toLocalDateKey();
@@ -581,86 +583,7 @@ export const INITIAL_RECORDED_SESSIONS: RecordedSession[] = [
   },
 ];
 
-export const RULE_QUIZZES: RuleQuizItem[] = [
-  {
-    id: 'infield-fly',
-    badge: '每日挑战 · 1 分钟',
-    questionTitle: '内野高飞球怎么判？',
-    scenario: '0 出局、一二垒有人时，击球手打出内野高飞球，裁判喊「Infield Fly」后：',
-    options: [
-      { id: 'A', label: 'A. 击球手自动出局，跑垒员可自由选择留垒', isCorrect: true },
-      { id: 'B', label: 'B. 必须接住球才算击球手出局', isCorrect: false },
-      { id: 'C', label: 'C. 所有跑垒员都要强迫进垒', isCorrect: false },
-    ],
-    correctFeedback: '答对了！为了防止防守方故意漏接制造双杀，裁判会直接判击球手出局。',
-    wrongFeedback: '再想想：内野高飞球规则会直接判击球手出局，保护跑垒员不被双杀。',
-  },
-  {
-    id: 'dropped-third-strike',
-    badge: '每日挑战 · 进阶规则',
-    questionTitle: '不死三振何时生效？',
-    scenario: '2 出局、一二垒都有人时，击球手挥空第三好球但捕手漏接球滚向本垒后方：',
-    options: [
-      { id: 'A', label: 'A. 2 出局时无论一垒是否有人，击球手都可冲向一垒', isCorrect: true },
-      { id: 'B', label: 'B. 因为一垒有人，击球手直接三振出局', isCorrect: false },
-      { id: 'C', label: 'C. 击球手必须先等二垒跑者起跑才能跑', isCorrect: false },
-    ],
-    correctFeedback: '完全正确！2 出局时不受一垒有人的限制，捕手未接稳第三球即可抢跑一垒。',
-    wrongFeedback: '提示：只有小于 2 出局且一垒有人时才无法起跑；2 出局时随时可以冲向一垒。',
-  },
-  {
-    id: 'tag-up',
-    badge: '每日挑战 · 跑垒判断',
-    questionTitle: '高飞球接杀后如何进垒？',
-    scenario: '1 出局、二垒有人，击球手击出深远右外野高飞球被接杀，二垒跑垒员想跑向三垒：',
-    options: [
-      { id: 'A', label: 'A. 必须在野手触碰到球的那一刻之后，重新踩稳二垒再起跑', isCorrect: true },
-      { id: 'B', label: 'B. 球一打出就可以提前离开二垒全力冲向三垒', isCorrect: false },
-      { id: 'C', label: 'C. 被接杀后跑垒员只能留在原垒，不能推进', isCorrect: false },
-    ],
-    correctFeedback: '答对了！这就是「Tag Up」再踩垒规则，在球进手套的一瞬间踩稳原垒即可起跑。',
-    wrongFeedback: '注意：高飞球被接杀时，跑垒员如果提前离垒会被传回原垒封杀出局。',
-  },
-];
-
-export const INITIAL_RULES: BaseballRule[] = [
-  {
-    id: 'force-vs-tag',
-    category: 'baserunning',
-    title: '封杀 vs 触杀',
-    summary: '强迫进垒只需踩垒包，非强迫进垒需要用手套触碰跑垒员。',
-    example: '例如：一垒有人打者击出滚地球，一垒跑者必须跑向二垒，守备员踩二垒包即构成封杀。',
-    icon: 'check',
-    mastered: true,
-  },
-  {
-    id: 'tag-up-rule',
-    category: 'baserunning',
-    title: '高飞球再踩垒 (Tag Up)',
-    summary: '外野接杀高飞球后，跑垒员必须踩稳原垒包再起跑。',
-    example: '如果跑垒员提前离垒冲刺，野手只需把球传回原垒包踩垒，该跑垒员即出局。',
-    icon: 'sprint',
-    mastered: false,
-  },
-  {
-    id: 'strike-zone',
-    category: 'pitching',
-    title: '好球区范围',
-    summary: '本垒板宽度内，从膝盖上沿到胸部字母下缘之间。',
-    example: '只要投出的球有任何一部分擦过好球区的立体空间边角，裁判就会判好球。',
-    icon: 'zone',
-    mastered: true,
-  },
-  {
-    id: 'uncaught-third-strike',
-    category: 'pitching',
-    title: '不死三振规则',
-    summary: '两好球后捕手没接稳第三球且一垒无人时，击球手可冲向一垒。',
-    example: '如果是 2 出局局面，即使一垒有人，只要捕手漏接第三好球，打者依然可以抢跑一垒。',
-    icon: 'baseball',
-    mastered: false,
-  },
-];
+// RULE_QUIZZES and INITIAL_RULES are re-exported from ./rulesLibrary above.
 
 export const PRO_BREAKDOWNS: ProBreakdown[] = [
   {

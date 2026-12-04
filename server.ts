@@ -623,6 +623,368 @@ async function startServer() {
     },
   );
 
+  // Endless Baseball Rules & Difficulty-Graded Quiz Generator (with SVG Diagram Specs)
+  app.post('/api/generate-rules', express.json({ limit: '1mb' }), async (req: Request, res: Response) => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.status(503).json({
+        error: '当前未配置 GEMINI_API_KEY，已为你使用内置规则扩展题库。',
+      });
+      return;
+    }
+
+    const body = req.body as {
+      mode?: 'rules' | 'quiz';
+      difficulty?: 'beginner' | 'intermediate' | 'pro';
+      excludeTitles?: string[];
+    };
+
+    const mode = body.mode === 'quiz' ? 'quiz' : 'rules';
+    const difficulty =
+      body.difficulty === 'beginner' ||
+      body.difficulty === 'intermediate' ||
+      body.difficulty === 'pro'
+        ? body.difficulty
+        : 'beginner';
+    const excludeTitles = Array.isArray(body.excludeTitles)
+      ? body.excludeTitles
+          .filter((t): t is string => typeof t === 'string')
+          .slice(0, 40)
+      : [];
+
+    const difficultyPrompt =
+      difficulty === 'beginner'
+        ? '入门级（面向 7-10 岁棒球新手，语言像绘本一样简单直观，避免拗口术语）'
+        : difficulty === 'intermediate'
+          ? '进阶级（面向青少年校队/俱乐部实战，涵盖跑垒判断、守备配合、常见判罚）'
+          : '职业级（面向 MLB/正式锦标赛高阶裁判规则，如复杂判例、申诉、干扰、细则）';
+
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+
+      if (mode === 'quiz') {
+        const prompt = `你是一位幽默又专业的青少年棒球规则教练。请生成 3 道全新的中文棒球规则选择题。
+难度要求：${difficultyPrompt}
+请避开以下已经出过的主题：${excludeTitles.join('、') || '无'}
+要求：
+1. 每道题必须有 3 个选项（A/B/C），只有 1 个正确答案，反馈简短鼓励。
+2. 每道题必须附带一个清晰的矢量图解配置 diagram（kind 选择 diamond 球场俯视图 / strike-zone 好球区图 / scoreboard 记分板图，确保小朋友一眼看懂答案）。
+3. 球场坐标参考：本垒(160,174)、一垒(226,122)、二垒(160,74)、三垒(94,122)、投手丘(160,126)、外野草地 y=30~70。`;
+
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                quizzes: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      badge: { type: Type.STRING },
+                      questionTitle: { type: Type.STRING },
+                      scenario: { type: Type.STRING },
+                      options: {
+                        type: Type.ARRAY,
+                        items: {
+                          type: Type.OBJECT,
+                          properties: {
+                            id: { type: Type.STRING },
+                            label: { type: Type.STRING },
+                            isCorrect: { type: Type.BOOLEAN },
+                          },
+                          required: ['id', 'label', 'isCorrect'],
+                        },
+                      },
+                      correctFeedback: { type: Type.STRING },
+                      wrongFeedback: { type: Type.STRING },
+                      diagramKind: { type: Type.STRING },
+                      diagramCaption: { type: Type.STRING },
+                      occupiedBases: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      highlightBases: { type: Type.ARRAY, items: { type: Type.STRING } },
+                      calloutText: { type: Type.STRING },
+                      calloutTone: { type: Type.STRING },
+                      balls: { type: Type.NUMBER },
+                      strikes: { type: Type.NUMBER },
+                      outs: { type: Type.NUMBER },
+                    },
+                    required: [
+                      'badge',
+                      'questionTitle',
+                      'scenario',
+                      'options',
+                      'correctFeedback',
+                      'wrongFeedback',
+                      'diagramKind',
+                      'diagramCaption',
+                      'calloutText',
+                      'calloutTone',
+                    ],
+                  },
+                },
+              },
+              required: ['quizzes'],
+            },
+          },
+        });
+
+        const parsed = JSON.parse(response.text || '{}') as {
+          quizzes?: Array<{
+            badge: string;
+            questionTitle: string;
+            scenario: string;
+            options: { id: string; label: string; isCorrect: boolean }[];
+            correctFeedback: string;
+            wrongFeedback: string;
+            diagramKind: string;
+            diagramCaption: string;
+            occupiedBases?: string[];
+            highlightBases?: string[];
+            calloutText: string;
+            calloutTone: string;
+            balls?: number;
+            strikes?: number;
+            outs?: number;
+          }>;
+        };
+
+        const validBases = new Set(['1B', '2B', '3B', 'HOME']);
+        const quizzes = (parsed.quizzes ?? []).slice(0, 3).map((q, idx) => {
+          const kind =
+            q.diagramKind === 'strike-zone' || q.diagramKind === 'scoreboard'
+              ? q.diagramKind
+              : 'diamond';
+          const tone =
+            q.calloutTone === 'safe' ||
+            q.calloutTone === 'out' ||
+            q.calloutTone === 'warn'
+              ? q.calloutTone
+              : 'info';
+
+          return {
+            id: `ai-quiz-${difficulty}-${Date.now()}-${idx}`,
+            difficulty,
+            badge: String(q.badge || 'AI 新题挑战').slice(0, 24),
+            questionTitle: String(q.questionTitle || '实战规则判断').slice(0, 40),
+            scenario: String(q.scenario || '').slice(0, 160),
+            options: Array.isArray(q.options) ? q.options.slice(0, 3) : [],
+            correctFeedback: String(q.correctFeedback || '答对了！').slice(0, 160),
+            wrongFeedback: String(q.wrongFeedback || '再结合图解看看哦！').slice(0, 160),
+            diagram:
+              kind === 'scoreboard'
+                ? {
+                    kind: 'scoreboard' as const,
+                    caption: String(q.diagramCaption || '').slice(0, 120),
+                    balls: Math.max(0, Math.min(4, Math.round(q.balls ?? 2))),
+                    strikes: Math.max(0, Math.min(3, Math.round(q.strikes ?? 2))),
+                    outs: Math.max(0, Math.min(3, Math.round(q.outs ?? 1))),
+                    resultBadge: String(q.calloutText || '规则图解').slice(0, 28),
+                    resultTone: tone === 'info' ? ('safe' as const) : tone,
+                  }
+                : kind === 'strike-zone'
+                  ? {
+                      kind: 'strike-zone' as const,
+                      caption: String(q.diagramCaption || '').slice(0, 120),
+                      pitches: [
+                        { x: 180, y: 106, label: '好球 ✓', result: 'strike' as const },
+                        { x: 244, y: 112, label: '坏球 ✗', result: 'ball' as const },
+                      ],
+                      callouts: [
+                        {
+                          x: 160,
+                          y: 26,
+                          text: String(q.calloutText || '好球区判罚').slice(0, 22),
+                          tone,
+                        },
+                      ],
+                    }
+                  : {
+                      kind: 'diamond' as const,
+                      caption: String(q.diagramCaption || '').slice(0, 120),
+                      occupiedBases: (q.occupiedBases ?? []).filter((b) =>
+                        validBases.has(b),
+                      ) as ('1B' | '2B' | '3B' | 'HOME')[],
+                      highlightBases: (q.highlightBases ?? ['1B']).filter((b) =>
+                        validBases.has(b),
+                      ) as ('1B' | '2B' | '3B' | 'HOME')[],
+                      callouts: [
+                        {
+                          x: 160,
+                          y: 36,
+                          text: String(q.calloutText || '赛场图解').slice(0, 22),
+                          tone,
+                        },
+                      ],
+                    },
+          };
+        });
+
+        res.json({ quizzes });
+        return;
+      }
+
+      // Generate 6 fresh BaseballRules (3 baserunning + 3 pitching)
+      const prompt = `你是一位青少年棒球规则教练。请生成 6 条全新的中文棒球规则知识点（3 条跑垒与出局 baserunning，3 条好坏球/投球判罚 pitching），兼顾入门、进阶、职业难度。
+请严格避开以下已学过的规则标题：${excludeTitles.join('、') || '无'}
+每条规则用小朋友易懂的口吻写简短 summary 和实战情景 example，并给出对应的矢量图解参数。`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              rules: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    category: { type: Type.STRING },
+                    difficulty: { type: Type.STRING },
+                    title: { type: Type.STRING },
+                    summary: { type: Type.STRING },
+                    example: { type: Type.STRING },
+                    diagramKind: { type: Type.STRING },
+                    diagramCaption: { type: Type.STRING },
+                    occupiedBases: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    highlightBases: { type: Type.ARRAY, items: { type: Type.STRING } },
+                    calloutText: { type: Type.STRING },
+                    calloutTone: { type: Type.STRING },
+                  },
+                  required: [
+                    'category',
+                    'difficulty',
+                    'title',
+                    'summary',
+                    'example',
+                    'diagramKind',
+                    'diagramCaption',
+                    'calloutText',
+                    'calloutTone',
+                  ],
+                },
+              },
+            },
+            required: ['rules'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{}') as {
+        rules?: Array<{
+          category: string;
+          difficulty: string;
+          title: string;
+          summary: string;
+          example: string;
+          diagramKind: string;
+          diagramCaption: string;
+          occupiedBases?: string[];
+          highlightBases?: string[];
+          calloutText: string;
+          calloutTone: string;
+        }>;
+      };
+
+      const validBases = new Set(['1B', '2B', '3B', 'HOME']);
+      const rules = (parsed.rules ?? []).slice(0, 6).map((r, idx) => {
+        const cat = r.category === 'pitching' ? 'pitching' : 'baserunning';
+        const diff =
+          r.difficulty === 'beginner' ||
+          r.difficulty === 'intermediate' ||
+          r.difficulty === 'pro'
+            ? r.difficulty
+            : 'intermediate';
+        const kind =
+          r.diagramKind === 'strike-zone' || r.diagramKind === 'scoreboard'
+            ? r.diagramKind
+            : 'diamond';
+        const tone =
+          r.calloutTone === 'safe' ||
+          r.calloutTone === 'out' ||
+          r.calloutTone === 'warn'
+            ? r.calloutTone
+            : 'info';
+
+        return {
+          id: `ai-rule-${Date.now()}-${idx}`,
+          category: cat,
+          difficulty: diff,
+          title: String(r.title || '新棒球规则').slice(0, 32),
+          summary: String(r.summary || '').slice(0, 100),
+          example: String(r.example || '').slice(0, 160),
+          icon:
+            cat === 'pitching'
+              ? idx % 2 === 0
+                ? 'zone'
+                : 'baseball'
+              : idx % 2 === 0
+                ? 'sprint'
+                : 'check',
+          mastered: false,
+          diagram:
+            kind === 'scoreboard'
+              ? {
+                  kind: 'scoreboard' as const,
+                  caption: String(r.diagramCaption || '').slice(0, 120),
+                  balls: 3,
+                  strikes: 2,
+                  outs: 1,
+                  resultBadge: String(r.calloutText || '规则要点').slice(0, 28),
+                  resultTone: tone === 'info' ? ('safe' as const) : tone,
+                }
+              : kind === 'strike-zone'
+                ? {
+                    kind: 'strike-zone' as const,
+                    caption: String(r.diagramCaption || '').slice(0, 120),
+                    pitches: [
+                      { x: 180, y: 104, label: '好球 ✓', result: 'strike' as const },
+                    ],
+                    callouts: [
+                      {
+                        x: 160,
+                        y: 26,
+                        text: String(r.calloutText || '判罚要点').slice(0, 22),
+                        tone,
+                      },
+                    ],
+                  }
+                : {
+                    kind: 'diamond' as const,
+                    caption: String(r.diagramCaption || '').slice(0, 120),
+                    occupiedBases: (r.occupiedBases ?? []).filter((b) =>
+                      validBases.has(b),
+                    ) as ('1B' | '2B' | '3B' | 'HOME')[],
+                    highlightBases: (r.highlightBases ?? ['1B']).filter((b) =>
+                      validBases.has(b),
+                    ) as ('1B' | '2B' | '3B' | 'HOME')[],
+                    callouts: [
+                      {
+                        x: 160,
+                        y: 36,
+                        text: String(r.calloutText || '球场图解').slice(0, 22),
+                        tone,
+                      },
+                    ],
+                  },
+        };
+      });
+
+      res.json({ rules });
+    } catch {
+      res.status(500).json({
+        error: 'AI 规则生成暂时繁忙，请稍后重试。',
+      });
+    }
+  });
+
   const httpServer = http.createServer(app);
 
   const isProduction =

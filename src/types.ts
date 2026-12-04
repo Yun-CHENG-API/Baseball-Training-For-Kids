@@ -91,8 +91,61 @@ export interface TrainingCheckIn {
   pitches: number;
 }
 
+export type RuleDifficulty = 'beginner' | 'intermediate' | 'pro';
+
+export type RuleDiagramKind = 'diamond' | 'strike-zone' | 'scoreboard';
+
+export interface RuleDiagramPoint {
+  x: number; // 0..320
+  y: number; // 0..200
+  label: string;
+  role: 'runner' | 'fielder' | 'batter' | 'ball' | 'umpire';
+}
+
+export interface RuleDiagramArrow {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  curveY?: number;
+  style: 'run' | 'ball' | 'throw' | 'blocked';
+  label?: string;
+}
+
+export interface RuleDiagramCallout {
+  x: number;
+  y: number;
+  text: string;
+  tone: 'safe' | 'out' | 'info' | 'warn';
+}
+
+export interface RuleDiagramSpec {
+  kind: RuleDiagramKind;
+  caption: string;
+  // For 'diamond'
+  occupiedBases?: ('1B' | '2B' | '3B' | 'HOME')[];
+  highlightBases?: ('1B' | '2B' | '3B' | 'HOME')[];
+  points?: RuleDiagramPoint[];
+  arrows?: RuleDiagramArrow[];
+  callouts?: RuleDiagramCallout[];
+  // For 'strike-zone'
+  pitches?: {
+    x: number; // 0..320
+    y: number; // 0..200
+    label: string;
+    result: 'strike' | 'ball' | 'hbp';
+  }[];
+  // For 'scoreboard'
+  balls?: number;
+  strikes?: number;
+  outs?: number;
+  resultBadge?: string;
+  resultTone?: 'safe' | 'out' | 'warn';
+}
+
 export interface RuleQuizItem {
   id: string;
+  difficulty: RuleDifficulty;
   badge: string;
   questionTitle: string;
   scenario: string;
@@ -103,16 +156,20 @@ export interface RuleQuizItem {
   }[];
   correctFeedback: string;
   wrongFeedback: string;
+  diagram: RuleDiagramSpec;
 }
 
 export interface BaseballRule {
   id: string;
   category: 'baserunning' | 'pitching';
+  difficulty?: RuleDifficulty;
+  wave?: number;
   title: string;
   summary: string;
   example: string;
   icon: 'check' | 'sprint' | 'zone' | 'baseball';
   mastered: boolean;
+  diagram?: RuleDiagramSpec;
 }
 
 export type SyncIntervalDays = 7 | 14 | 0;

@@ -28,12 +28,15 @@ import {
   INITIAL_DAILY_DRILLS,
   INITIAL_NOTIFICATIONS,
   INITIAL_RECORDED_SESSIONS,
-  INITIAL_RULES,
   PITCHING_DRILLS,
   PRO_BREAKDOWNS,
   buildInitialCheckIns,
   buildInitialPitchLogs,
 } from './data/trainingData';
+import {
+  INITIAL_WAVE_RULES,
+  RULE_LIBRARY_CATALOG,
+} from './data/rulesLibrary';
 import {
   OperationType,
   auth,
@@ -72,7 +75,61 @@ import {
 } from './components/TrainingInsightsSheets';
 
 const STORAGE_KEY = 'diamond_club_state_v1';
+const RULES_PROGRESS_KEY = 'diamond_club_rules_progress_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const RULE_CATALOG_MAP = new Map(RULE_LIBRARY_CATALOG.map((r) => [r.id, r]));
+
+function hydrateRuleDiagrams(list: BaseballRule[]): BaseballRule[] {
+  return list.slice(0, 20).map((rule) => {
+    const match = RULE_CATALOG_MAP.get(rule.id);
+    if (!match) return rule;
+    return {
+      ...rule,
+      difficulty: rule.difficulty ?? match.difficulty,
+      wave: rule.wave ?? match.wave,
+      diagram: rule.diagram ?? match.diagram,
+    };
+  });
+}
+
+interface RulesProgressMeta {
+  waveNumber: number;
+  seenRuleIds: string[];
+  lifetimeMasteredIds: string[];
+}
+
+function loadRulesProgressMeta(initialRules: BaseballRule[]): RulesProgressMeta {
+  const defaultMeta: RulesProgressMeta = {
+    waveNumber: 1,
+    seenRuleIds: initialRules.map((r) => r.id),
+    lifetimeMasteredIds: initialRules.filter((r) => r.mastered).map((r) => r.id),
+  };
+  try {
+    const raw = window.localStorage.getItem(RULES_PROGRESS_KEY);
+    if (!raw) return defaultMeta;
+    const parsed = JSON.parse(raw) as Partial<RulesProgressMeta>;
+    return {
+      waveNumber:
+        typeof parsed.waveNumber === 'number' && parsed.waveNumber >= 1
+          ? parsed.waveNumber
+          : 1,
+      seenRuleIds: Array.isArray(parsed.seenRuleIds)
+        ? Array.from(new Set([...parsed.seenRuleIds, ...defaultMeta.seenRuleIds]))
+        : defaultMeta.seenRuleIds,
+      lifetimeMasteredIds: Array.isArray(parsed.lifetimeMasteredIds)
+        ? Array.from(
+            new Set([
+              ...parsed.lifetimeMasteredIds,
+              ...defaultMeta.lifetimeMasteredIds,
+            ]),
+          )
+        : defaultMeta.lifetimeMasteredIds,
+    };
+  } catch {
+    return defaultMeta;
+  }
+}
 
 interface SavedAppState {
   playerProfile?: PlayerProfile;
@@ -112,8 +169,19 @@ export default function App() {
   const [drills, setDrills] = useState<DailyDrill[]>(
     saved?.drills ?? INITIAL_DAILY_DRILLS,
   );
-  const [rules, setRules] = useState<BaseballRule[]>(
-    saved?.rules ?? INITIAL_RULES,
+  const [rules, setRules] = useState<BaseballRule[]>(() =>
+    hydrateRuleDiagrams(
+      Array.isArray(saved?.rules) && saved.rules.length > 0
+        ? saved.rules
+        : INITIAL_WAVE_RULES,
+    ),
+  );
+  const [rulesMeta, setRulesMeta] = useState<RulesProgressMeta>(() =>
+    loadRulesProgressMeta(
+      Array.isArray(saved?.rules) && saved.rules.length > 0
+        ? saved.rules
+        : INITIAL_WAVE_RULES,
+    ),
   );
   const [sessions, setSessions] = useState<RecordedSession[]>(
     saved?.sessions ?? INITIAL_RECORDED_SESSIONS,
@@ -286,6 +354,14 @@ export default function App() {
     hasUnreadHighlights,
   ]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RULES_PROGRESS_KEY, JSON.stringify(rulesMeta));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [rulesMeta]);
+
   // Listen to Firebase Auth status
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
@@ -337,7 +413,7 @@ export default function App() {
             setDrills(remote.drills);
           }
           if (Array.isArray(remote.rules) && remote.rules.length > 0) {
-            setRules(remote.rules);
+            setRules(hydrateRuleDiagrams(remote.rules));
           }
           if (Array.isArray(remote.sessions)) {
             setSessions(remote.sessions);
@@ -759,9 +835,48 @@ export default function App() {
 
   const handleToggleRuleMastered = (id: string) => {
     setRules((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, mastered: !r.mastered } : r)),
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const nextMastered = !r.mastered;
+        if (nextMastered) {
+          setRulesMeta((meta) => ({
+            ...meta,
+            lifetimeMasteredIds: meta.lifetimeMasteredIds.includes(id)
+              ? meta.lifetimeMasteredIds
+              : [...meta.lifetimeMasteredIds, id],
+          }));
+        }
+        return { ...r, mastered: nextMastered };
+      }),
     );
   };
+
+  const handleReplaceRulesWave = (nextRules: BaseballRule[]) => {
+    const cleanNext = hydrateRuleDiagrams(nextRules);
+    const currentMasteredIds = rules.filter((r) => r.mastered).map((r) => r.id);
+    setRulesMeta((meta) => ({
+      waveNumber: meta.waveNumber + 1,
+      seenRuleIds: Array.from(
+        new Set([
+          ...meta.seenRuleIds,
+          ...rules.map((r) => r.id),
+          ...cleanNext.map((r) => r.id),
+        ]),
+      ),
+      lifetimeMasteredIds: Array.from(
+        new Set([...meta.lifetimeMasteredIds, ...currentMasteredIds]),
+      ),
+    }));
+    setRules(cleanNext);
+  };
+
+  const totalMasteredLifetime = useMemo(() => {
+    const merged = new Set([
+      ...rulesMeta.lifetimeMasteredIds,
+      ...rules.filter((r) => r.mastered).map((r) => r.id),
+    ]);
+    return merged.size;
+  }, [rulesMeta.lifetimeMasteredIds, rules]);
 
   const handleToggleSavedPro = (id: string) => {
     setSavedProIds((prev) =>
@@ -1082,6 +1197,10 @@ export default function App() {
             <RulesQuiz
               rules={rules}
               onToggleMastered={handleToggleRuleMastered}
+              onReplaceRulesWave={handleReplaceRulesWave}
+              seenRuleIds={rulesMeta.seenRuleIds}
+              waveNumber={rulesMeta.waveNumber}
+              totalMasteredLifetime={totalMasteredLifetime}
             />
           ) : null}
 
