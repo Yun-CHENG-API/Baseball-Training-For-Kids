@@ -1,0 +1,477 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>每日训练中心 — 钻石俱乐部</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="35e7e4e93fe003fa===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'blaze': '#FF562A',
+        'turf': '#1CA64D',
+        'light-primary': '#000000',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#191C21',
+        'light-on-primary-container': '#81838A',
+        'light-secondary': '#AF2900',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DB3500',
+        'light-on-secondary-container': '#FFFBFF',
+        'light-tertiary': '#000000',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#002109',
+        'light-on-tertiary-container': '#009842',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FCF8F8',
+        'light-on-background': '#1C1B1C',
+        'light-surface': '#FCF8F8',
+        'light-surface-dim': '#DCD9D9',
+        'light-surface-bright': '#FCF8F8',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F3F3',
+        'light-surface-container': '#F1EDED',
+        'light-surface-container-high': '#EBE7E7',
+        'light-surface-container-highest': '#E5E2E2',
+        'light-on-surface': '#1C1B1C',
+        'light-surface-variant': '#E2E2E7',
+        'light-on-surface-variant': '#45474B',
+        'light-outline': '#76777B',
+        'light-outline-variant': '#C6C6CB',
+        'light-inverse-surface': '#313030',
+        'light-inverse-on-surface': '#F3F0F0',
+        'light-inverse-primary': '#C4C6CD',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#C4C6CD',
+        'dark-on-primary': '#2E3036',
+        'dark-primary-container': '#181B20',
+        'dark-on-primary-container': '#81838A',
+        'dark-secondary': '#FFB4A2',
+        'dark-on-secondary': '#611200',
+        'dark-secondary-container': '#FF562A',
+        'dark-on-secondary-container': '#130100',
+        'dark-tertiary': '#62DF7D',
+        'dark-on-tertiary': '#003914',
+        'dark-tertiary-container': '#002109',
+        'dark-on-tertiary-container': '#009842',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131314',
+        'dark-on-background': '#E5E2E2',
+        'dark-surface': '#131314',
+        'dark-surface-dim': '#131314',
+        'dark-surface-bright': '#3A3939',
+        'dark-surface-container-lowest': '#0E0E0E',
+        'dark-surface-container-low': '#1C1B1C',
+        'dark-surface-container': '#201F20',
+        'dark-surface-container-high': '#2A2A2A',
+        'dark-surface-container-highest': '#353435',
+        'dark-on-surface': '#E5E2E2',
+        'dark-surface-variant': '#45474B',
+        'dark-on-surface-variant': '#C6C6CB',
+        'dark-outline': '#909095',
+        'dark-outline-variant': '#45474B',
+        'dark-inverse-surface': '#E5E2E2',
+        'dark-inverse-on-surface': '#313030',
+        'dark-inverse-primary': '#5C5E64',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Sofia Sans Extra Condensed"', 'sans-serif'],
+        'headline': ['"Sofia Sans Extra Condensed"', 'sans-serif'],
+        'title': ['"Alata"', 'sans-serif'],
+        'body': ['"Alata"', 'sans-serif'],
+        'label': ['"Alata"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['44px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'display-lg-mobile': ['32px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '800' }],
+        'headline-lg': ['34px', { lineHeight: '38px', letterSpacing: '-0.25px', fontWeight: '800' }],
+        'headline-lg-mobile': ['26px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '800' }],
+        'headline-md': ['22px', { lineHeight: '25px', letterSpacing: '0px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.2px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.3px', fontWeight: '400' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.4px', fontWeight: '400' }],
+        'mono-lg': ['20px', { lineHeight: '24px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Alata&amp;family=Sofia+Sans+Extra+Condensed:wght@700;800&amp;family=Spline+Sans+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div class="min-h-screen w-full max-w-md mx-auto bg-light-surface flex flex-col pb-24">
+
+    <!-- Top App Header -->
+    <header class="px-page-margin pt-gutter-lg pb-gutter-md flex items-center justify-between gap-gutter-sm">
+      <div class="flex items-center gap-gutter-sm">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrALze8XauS9pl5-e15uM2N0ewT_lKgP6mIS2NnMgJZiH3xHt7ZhALEdTfoaRf8_brneG9NW4C1BR72ugeLnZzUREOdrzYJaY0QDxB5C3qAZ2kx45FhPP6009y2oa1uWczZ5VTlzn66VNF7nhJsqOStaFeoFyIQplTnlHa0bWYDUpuL70nMtzu25vdIlMpIZIcwNymwCXCqr1SznnHEGdlLPse_TwR3lPQ2-KaOed3VghlDw_RTIKKx2rxYKdA" alt="Leo 的头像" class="w-10 h-10 rounded-full object-cover border border-light-outline-variant" data-stitch-original-src="7483afd46f22dbae===../../images/athlete_avatar_leo.jpg">
+        <div class="flex flex-col">
+          <span data-design-text-token="label-md" class="font-body text-label-md text-light-on-surface-variant">钻石棒球俱乐部</span>
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface tracking-tight">你好，Leo</h1>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <!-- COMPONENT: badge-numeric -->
+        <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" aria-label="连续训练 7 天" class="inline-flex items-center gap-gutter-xs px-3 py-1.5 rounded-full bg-light-secondary text-light-on-secondary font-mono text-mono-sm tabular-nums">
+          <span class="material-symbols-outlined text-label-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">local_fire_department</span>
+          <span data-design-text-token="mono-sm">连续 7 天</span>
+        </span>
+
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="打开通知" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary">
+          <span class="material-symbols-outlined text-title-lg" aria-hidden="true">notifications</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="px-page-margin flex flex-col gap-gutter-lg">
+
+      <!-- Hero Daily Session Card -->
+      <section aria-label="今日训练课程">
+        <!-- COMPONENT: card-action -->
+        <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="rounded-xl bg-light-primary-container text-light-on-primary overflow-hidden flex flex-col">
+          <div class="relative w-full h-44">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBZZk2zRw1EM1ef_8iTtbvA878tcla594m1H2pbyfhJttZFmVKulTYMrWXjOvqhoHNtQddsbohhJwV73uQrFcvVpe9V-2RO1Qtpls_tQ2bfopy_8Y0zU12LeMGukMR9VG02U9t-AdELsNEtLWOwjMBgt7tWUU67b_Ed_YGGbJh86VZ6IBEX46F-pxEciOleM29WQOiEOS9YOTHjkSpLrCWrNnSl4JUz1jmfNhZbUfkLSTzPOnM9yuZg5wdLC4XlWfc" alt="少年棒球手在草坪上进行打击座挥棒训练" class="w-full h-full object-cover" data-stitch-original-src="e5595c9e7fa13106===../../images/hero_baseball_training.jpg">
+            <div class="absolute inset-0 bg-gradient-to-t from-light-primary-container via-light-primary-container/60 to-transparent"></div>
+            <div class="absolute bottom-gutter-md left-gutter-md right-gutter-md flex items-end justify-between gap-gutter-sm">
+              <div class="flex flex-col items-start gap-gutter-xs">
+                <span data-design-text-token="mono-sm" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-secondary text-light-on-secondary font-mono text-mono-sm tabular-nums">第 07 天 · 15 分钟</span>
+                <h2 data-design-text-token="display-lg-mobile" class="font-headline text-display-lg-mobile text-light-on-primary">今日钻石训练课</h2>
+              </div>
+            </div>
+          </div>
+
+          <div class="p-gutter-md flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-primary text-pretty">
+                体能敏捷 + 转髋打击练习，已完成 2/4 项。
+              </p>
+              <span data-design-text-token="mono-md" class="font-mono text-mono-md text-light-on-primary tabular-nums shrink-0">50%</span>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="w-full h-2 rounded-full bg-light-surface-variant/25 overflow-hidden">
+              <div class="h-full w-1/2 rounded-full bg-turf"></div>
+            </div>
+
+            <footer class="grid grid-cols-2 gap-gutter-sm pt-gutter-xs">
+              <!-- COMPONENT: button-primary -->
+              <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-4 py-3 rounded-full bg-light-secondary-container text-light-on-secondary-container font-body text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-on-primary active:scale-95">
+                <span class="material-symbols-outlined text-title-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+                <span data-design-text-token="label-lg">开始训练</span>
+              </button>
+
+              <!-- COMPONENT: button-with-icon -->
+              <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-4 py-3 rounded-full bg-light-surface-container-lowest text-light-on-surface font-body text-label-lg transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-on-primary active:scale-95">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">videocam</span>
+                <span data-design-text-token="label-lg">录制挥棒</span>
+              </button>
+            </footer>
+          </div>
+        </article>
+      </section>
+
+      <!-- Daily Training Plan (Baseball vs Physical Tabs) -->
+      <section aria-label="每日训练计划" class="flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between gap-gutter-sm">
+          <h2 data-design-text-token="headline-lg-mobile" class="font-headline text-headline-lg-mobile text-light-on-surface">每日训练</h2>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">今日共 4 项</span>
+        </div>
+
+        <!-- COMPONENT: tabs-horizontal -->
+        <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal" class="w-full flex flex-col gap-gutter-md">
+          <div role="tablist" aria-label="训练分类" class="inline-flex self-start p-1 rounded-full bg-light-surface-container-high gap-gutter-xs">
+            <button role="tab" id="tab-baseball" aria-selected="true" aria-controls="panel-baseball" tabindex="0" type="button" class="px-5 py-2 rounded-full bg-light-primary text-light-on-primary font-body text-label-lg transition-colors duration-state-change ease-state-change">
+              <span data-design-text-token="label-lg">棒球专项</span>
+            </button>
+            <button role="tab" id="tab-physical" aria-selected="false" aria-controls="panel-physical" tabindex="-1" type="button" class="px-5 py-2 rounded-full text-light-on-surface-variant font-body text-label-lg transition-colors duration-state-change ease-state-change hover:text-light-on-surface">
+              <span data-design-text-token="label-lg">体能素质</span>
+            </button>
+          </div>
+
+          <!-- Baseball Panel -->
+          <div role="tabpanel" id="panel-baseball" aria-labelledby="tab-baseball" tabindex="0" class="flex flex-col gap-gutter-sm">
+            <!-- COMPONENT: card-elevated -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-md">
+                <div class="w-10 h-10 rounded-md bg-light-surface-container-low flex items-center justify-center text-light-on-surface shrink-0">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">sports_baseball</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">打击座转髋挥棒</h3>
+                  <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">25 次挥棒 · 8 分钟</p>
+                </div>
+              </div>
+              <button type="button" aria-label="标记打击座转髋挥棒已完成" class="drill-toggle w-8 h-8 rounded-full border border-light-outline-variant flex items-center justify-center text-light-on-surface-variant hover:border-light-primary transition-colors duration-state-change" data-done="false">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </button>
+            </article>
+
+            <!-- COMPONENT: card-elevated -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-md">
+                <div class="w-10 h-10 rounded-md bg-light-tertiary-container flex items-center justify-center text-light-on-tertiary-container shrink-0">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">bolt</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">内野滚地球快接</h3>
+                  <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">已完成 · 20 次</p>
+                </div>
+              </div>
+              <button type="button" aria-label="内野滚地球快接已完成" class="drill-toggle w-8 h-8 rounded-full bg-light-tertiary-container text-light-on-tertiary-container flex items-center justify-center" data-done="true">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </button>
+            </article>
+          </div>
+
+          <!-- Physical Panel (Hidden by default) -->
+          <div role="tabpanel" id="panel-physical" aria-labelledby="tab-physical" tabindex="0" hidden class="flex flex-col gap-gutter-sm">
+            <!-- COMPONENT: card-elevated -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-md">
+                <div class="w-10 h-10 rounded-md bg-light-surface-container-low flex items-center justify-center text-light-on-surface shrink-0">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">sprint</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">盗垒敏捷绳梯步法</h3>
+                  <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">4 组 · 6 分钟</p>
+                </div>
+              </div>
+              <button type="button" aria-label="标记盗垒敏捷绳梯步法已完成" class="drill-toggle w-8 h-8 rounded-full border border-light-outline-variant flex items-center justify-center text-light-on-surface-variant hover:border-light-primary transition-colors duration-state-change" data-done="false">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </button>
+            </article>
+
+            <!-- COMPONENT: card-elevated -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+              <div class="flex items-center gap-gutter-md">
+                <div class="w-10 h-10 rounded-md bg-light-tertiary-container flex items-center justify-center text-light-on-tertiary-container shrink-0">
+                  <span class="material-symbols-outlined text-title-lg" aria-hidden="true">fitness_center</span>
+                </div>
+                <div class="flex flex-col">
+                  <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">核心旋转抛球</h3>
+                  <p data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">已完成 · 12 次</p>
+                </div>
+              </div>
+              <button type="button" aria-label="核心旋转抛球已完成" class="drill-toggle w-8 h-8 rounded-full bg-light-tertiary-container text-light-on-tertiary-container flex items-center justify-center" data-done="true">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">check</span>
+              </button>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Movement Recorder & Form Lab -->
+      <section aria-label="动作录制与分析">
+        <!-- COMPONENT: card-interactive-2 -->
+        <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md cursor-pointer transition-colors duration-state-change ease-state-change hover:bg-light-surface-container focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-sm">
+              <!-- COMPONENT: badge-status -->
+              <span data-component-id="badge-status" data-component-type="badge" data-component-variant="status" role="status" class="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-tertiary-container text-light-on-tertiary-container font-body text-label-md">
+                <span data-design-text-token="label-md">动作诊断</span>
+              </span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">挥棒速度 +4 MPH</span>
+            </div>
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">上次建议：前肩保持关紧再发力</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">录制 3 次挥棒，AI 帮你分析转髋时机与挥棒轨迹。</p>
+          </div>
+
+          <div class="w-11 h-11 rounded-full bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">videocam</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Pro Mechanics Video Breakdown -->
+      <section aria-label="球星动作解析视频" class="flex flex-col gap-gutter-md">
+        <div class="flex items-baseline justify-between gap-gutter-sm">
+          <h2 data-design-text-token="headline-lg-mobile" class="font-headline text-headline-lg-mobile text-light-on-surface">球星动作拆解</h2>
+          <a href="#all-videos" data-design-text-token="label-md" class="font-body text-label-md text-light-secondary hover:underline">查看全部</a>
+        </div>
+
+        <!-- COMPONENT: card-interactive -->
+        <a href="#watch-ohtani" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="rounded-lg bg-light-surface-container-lowest border border-light-outline-variant overflow-hidden flex flex-col transition-colors duration-state-change ease-state-change hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+          <div class="relative w-full h-40">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrDRT6U5JlFhsMGbiFlMsVdyjjyAkVwR22A_hBiR7LmEXX5BEoolrUnu8EDUtoGmxB4GG1Gf2103QwMsBk25JRuQZIdth3HwYy_3gP67TNNyE2ZFb4HHgsdAVIhTA8GX8lplwgWoui9Mc9a3eaOIUXL5dt6bNhO6nWdImXA31H1XDchHcXrbpQ6bi8jUskGIiNd5P1wgMnBhU8NTjKcxdtRgO2_9D3OiZ_CtFxm4YaJF6PoeCZFhMoIlpp9T4IO9" alt="职业棒球击球手在本垒板蓄力挥棒" class="w-full h-full object-cover" data-stitch-original-src="85bd19eb02a245c5===../../images/pro_batter_mechanics.jpg">
+            <div class="absolute bottom-gutter-sm right-gutter-sm px-2.5 py-1 rounded-full bg-light-primary-container/90 text-light-on-primary font-mono text-mono-sm tabular-nums">
+              <span data-design-text-token="mono-sm">02:15</span>
+            </div>
+            <div class="absolute inset-0 flex items-center justify-center">
+              <span class="w-12 h-12 rounded-full bg-light-surface-container-lowest/90 text-light-on-surface flex items-center justify-center">
+                <span class="material-symbols-outlined text-headline-lg-mobile" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">play_arrow</span>
+              </span>
+            </div>
+          </div>
+          <div class="p-gutter-md flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">大谷翔平：蓄力与跨步节奏</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">看看他是如何把重心留在后脚，再瞬间爆发击球的。</p>
+          </div>
+        </a>
+      </section>
+
+      <!-- Rules & Favorite Players 2-Column Grid -->
+      <section aria-label="棒球规则与球星动态" class="grid grid-cols-2 gap-gutter-sm items-stretch">
+        <!-- COMPONENT: card-interactive-tile -->
+        <a href="#rules-quiz" data-component-id="card-interactive-tile" data-component-type="card" data-component-variant="interactive" class="h-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+          <div class="flex items-center justify-between">
+            <span class="w-9 h-9 rounded-md bg-light-surface-container flex items-center justify-center text-light-on-surface">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">menu_book</span>
+            </span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">小测验</span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">内野高飞球规则</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">什么时候击球手自动出局？1 分钟看懂。</p>
+          </div>
+        </a>
+
+        <!-- COMPONENT: card-interactive-tile -->
+        <a href="#player-news" data-component-id="card-interactive-tile" data-component-type="card" data-component-variant="interactive" class="h-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-md transition-colors duration-state-change ease-state-change hover:bg-light-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-light-primary">
+          <div class="flex items-center justify-between">
+            <span class="w-9 h-9 rounded-md bg-light-surface-container flex items-center justify-center text-light-on-surface">
+              <span class="material-symbols-outlined text-title-lg" aria-hidden="true">newspaper</span>
+            </span>
+            <!-- COMPONENT: badge-dot -->
+            <span data-component-id="badge-dot" data-component-type="badge" data-component-variant="dot" role="status" aria-label="有新的球星动态" class="inline-block w-2.5 h-2.5 rounded-full bg-light-secondary-container"></span>
+          </div>
+          <div class="flex flex-col gap-gutter-xs">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">球星动态</h3>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant text-pretty">大谷与贝茨：昨晚新增 2 个精彩集锦。</p>
+          </div>
+        </a>
+      </section>
+
+    </main>
+
+    <!-- Fixed Bottom Navigation Bar -->
+    <nav aria-label="主导航" class="fixed bottom-0 left-0 right-0 z-20 max-w-md mx-auto bg-light-surface-container-lowest border-t border-light-outline-variant px-gutter-md py-gutter-sm">
+      <ul class="grid grid-cols-4 items-center">
+        <li>
+          <a href="#train" aria-current="page" class="flex flex-col items-center gap-gutter-xs py-1 text-light-primary">
+            <span class="material-symbols-outlined text-title-lg" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">directions_run</span>
+            <span data-design-text-token="label-md" class="font-body text-label-md">训练</span>
+          </a>
+        </li>
+        <li>
+          <a href="#mechanics" class="flex flex-col items-center gap-gutter-xs py-1 text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">videocam</span>
+            <span data-design-text-token="label-md" class="font-body text-label-md">动作室</span>
+          </a>
+        </li>
+        <li>
+          <a href="#rules" class="flex flex-col items-center gap-gutter-xs py-1 text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">menu_book</span>
+            <span data-design-text-token="label-md" class="font-body text-label-md">规则</span>
+          </a>
+        </li>
+        <li>
+          <a href="#players" class="flex flex-col items-center gap-gutter-xs py-1 text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-title-lg" aria-hidden="true">star</span>
+            <span data-design-text-token="label-md" class="font-body text-label-md">球星</span>
+          </a>
+        </li>
+      </ul>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const tabs = document.querySelectorAll('[role="tab"]');
+      const panels = document.querySelectorAll('[role="tabpanel"]');
+
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          tabs.forEach((t) => {
+            t.setAttribute('aria-selected', 'false');
+            t.setAttribute('tabindex', '-1');
+            t.classList.remove('bg-light-primary', 'text-light-on-primary');
+            t.classList.add('text-light-on-surface-variant');
+          });
+          panels.forEach((p) => p.setAttribute('hidden', ''));
+
+          tab.setAttribute('aria-selected', 'true');
+          tab.setAttribute('tabindex', '0');
+          tab.classList.add('bg-light-primary', 'text-light-on-primary');
+          tab.classList.remove('text-light-on-surface-variant');
+
+          const targetPanel = document.getElementById(tab.getAttribute('aria-controls'));
+          if (targetPanel) targetPanel.removeAttribute('hidden');
+        });
+      });
+
+      document.querySelectorAll('.drill-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const isDone = btn.getAttribute('data-done') === 'true';
+          btn.setAttribute('data-done', String(!isDone));
+          if (!isDone) {
+            btn.classList.remove('border', 'border-light-outline-variant', 'text-light-on-surface-variant');
+            btn.classList.add('bg-light-tertiary-container', 'text-light-on-tertiary-container');
+          } else {
+            btn.classList.remove('bg-light-tertiary-container', 'text-light-on-tertiary-container');
+            btn.classList.add('border', 'border-light-outline-variant', 'text-light-on-surface-variant');
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

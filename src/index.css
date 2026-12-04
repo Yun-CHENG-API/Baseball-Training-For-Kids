@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@theme {
+  --color-blaze: #FF562A;
+  --color-turf: #1CA64D;
+
+  --color-light-primary: #000000;
+  --color-light-on-primary: #FFFFFF;
+  --color-light-primary-container: #191C21;
+  --color-light-on-primary-container: #81838A;
+
+  --color-light-secondary: #AF2900;
+  --color-light-on-secondary: #FFFFFF;
+  --color-light-secondary-container: #DB3500;
+  --color-light-on-secondary-container: #FFFBFF;
+
+  --color-light-tertiary: #000000;
+  --color-light-on-tertiary: #FFFFFF;
+  --color-light-tertiary-container: #E6F6EC;
+  --color-light-on-tertiary-container: #0D6E36;
+
+  --color-light-error: #BA1A1A;
+  --color-light-on-error: #FFFFFF;
+  --color-light-error-container: #FFDAD6;
+  --color-light-on-error-container: #93000A;
+
+  --color-light-background: #FCF8F8;
+  --color-light-on-background: #1C1B1C;
+  --color-light-surface: #FCF8F8;
+  --color-light-surface-dim: #DCD9D9;
+  --color-light-surface-bright: #FCF8F8;
+  --color-light-surface-container-lowest: #FFFFFF;
+  --color-light-surface-container-low: #F6F3F3;
+  --color-light-surface-container: #F1EDED;
+  --color-light-surface-container-high: #EBE7E7;
+  --color-light-surface-container-highest: #E5E2E2;
+  --color-light-on-surface: #1C1B1C;
+  --color-light-surface-variant: #E2E2E7;
+  --color-light-on-surface-variant: #45474B;
+  --color-light-outline: #76777B;
+  --color-light-outline-variant: #C6C6CB;
+  --color-light-inverse-surface: #313030;
+  --color-light-inverse-on-surface: #F3F0F0;
+
+  --font-display: "Sofia Sans Extra Condensed", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-headline: "Sofia Sans Extra Condensed", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-title: "Alata", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: "Alata", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Spline Sans Mono", "SF Mono", "Noto Sans SC", monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+  }
+
+  html {
+    font-family: var(--font-body);
+    background-color: #FCF8F8;
+    color: var(--color-light-on-surface);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.ios-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+
+.ios-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

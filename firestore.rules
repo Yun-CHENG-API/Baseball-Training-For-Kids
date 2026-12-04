@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything not explicitly permitted
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidPlayerProfile(profile) {
+      return profile is map
+        && profile.keys().hasAll(['name', 'jerseyNumber', 'position', 'batsThrows', 'ageGroup', 'baseStats'])
+        && profile.keys().hasOnly([
+          'name',
+          'jerseyNumber',
+          'position',
+          'preferredPositions',
+          'batsThrows',
+          'ageGroup',
+          'gender',
+          'age',
+          'heightCm',
+          'location',
+          'clubName',
+          'baseStats',
+          'avatarPreset'
+        ])
+        && profile.name is string && profile.name.size() >= 1 && profile.name.size() <= 40
+        && profile.jerseyNumber is int && profile.jerseyNumber >= 0 && profile.jerseyNumber <= 99
+        && profile.position is string && profile.position.size() >= 1 && profile.position.size() <= 24
+        && (!('preferredPositions' in profile) || (
+          profile.preferredPositions is list
+          && profile.preferredPositions.size() <= 9
+          && (profile.preferredPositions.size() == 0 || (profile.preferredPositions[0] is string && profile.preferredPositions[0].size() <= 16))
+        ))
+        && profile.batsThrows is string && profile.batsThrows.size() >= 1 && profile.batsThrows.size() <= 24
+        && profile.ageGroup is string && profile.ageGroup.size() >= 1 && profile.ageGroup.size() <= 16
+        && (!('gender' in profile) || (profile.gender is string && profile.gender.size() >= 1 && profile.gender.size() <= 16))
+        && (!('age' in profile) || (profile.age is int && profile.age >= 4 && profile.age <= 99))
+        && (!('heightCm' in profile) || (profile.heightCm is int && profile.heightCm >= 80 && profile.heightCm <= 230))
+        && (!('location' in profile) || (profile.location is string && profile.location.size() <= 40))
+        && (!('clubName' in profile) || (profile.clubName is string && profile.clubName.size() <= 48))
+        && (!('avatarPreset' in profile) || (profile.avatarPreset is string && profile.avatarPreset.size() <= 64))
+        && profile.baseStats is map
+        && profile.baseStats.keys().hasAll(['contact', 'power', 'control', 'fielding', 'speed', 'stamina'])
+        && profile.baseStats.keys().hasOnly(['contact', 'power', 'control', 'fielding', 'speed', 'stamina'])
+        && profile.baseStats.contact is number && profile.baseStats.contact >= 40 && profile.baseStats.contact <= 99
+        && profile.baseStats.power is number && profile.baseStats.power >= 40 && profile.baseStats.power <= 99
+        && profile.baseStats.control is number && profile.baseStats.control >= 40 && profile.baseStats.control <= 99
+        && profile.baseStats.fielding is number && profile.baseStats.fielding >= 40 && profile.baseStats.fielding <= 99
+        && profile.baseStats.speed is number && profile.baseStats.speed >= 40 && profile.baseStats.speed <= 99
+        && profile.baseStats.stamina is number && profile.baseStats.stamina >= 40 && profile.baseStats.stamina <= 99;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    function isValidMapList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || arr[0] is map);
+    }
+
+    function isValidUserTrainingProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'playerProfile',
+          'drills',
+          'rules',
+          'sessions',
+          'formFindings',
+          'pitchLogs',
+          'checkIns',
+          'savedProIds',
+          'proBreakdowns',
+          'lastProSyncAt',
+          'syncIntervalDays',
+          'syncGeneration',
+          'hasUnreadHighlights',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'playerProfile',
+          'drills',
+          'rules',
+          'sessions',
+          'formFindings',
+          'pitchLogs',
+          'checkIns',
+          'savedProIds',
+          'proBreakdowns',
+          'lastProSyncAt',
+          'syncIntervalDays',
+          'syncGeneration',
+          'hasUnreadHighlights',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidPlayerProfile(data.playerProfile)
+        && isValidMapList(data.drills, 30)
+        && isValidMapList(data.rules, 20)
+        && isValidMapList(data.sessions, 30)
+        && isValidMapList(data.formFindings, 20)
+        && isValidMapList(data.pitchLogs, 60)
+        && isValidMapList(data.checkIns, 90)
+        && isValidStringList(data.savedProIds, 40)
+        && isValidMapList(data.proBreakdowns, 30)
+        && data.lastProSyncAt is number && data.lastProSyncAt >= 0
+        && data.syncIntervalDays in [0, 7, 14]
+        && data.syncGeneration is number && data.syncGeneration >= 0 && data.syncGeneration <= 100000
+        && data.hasUnreadHighlights is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserTrainingProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserTrainingProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'playerProfile',
+          'drills',
+          'rules',
+          'sessions',
+          'formFindings',
+          'pitchLogs',
+          'checkIns',
+          'savedProIds',
+          'proBreakdowns',
+          'lastProSyncAt',
+          'syncIntervalDays',
+          'syncGeneration',
+          'hasUnreadHighlights',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

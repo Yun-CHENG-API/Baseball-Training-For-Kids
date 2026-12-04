@@ -1,0 +1,1292 @@
+import { useEffect, useState } from 'react';
+import {
+  Building2,
+  Check,
+  Cloud,
+  CloudOff,
+  Edit3,
+  Loader2,
+  LogIn,
+  LogOut,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type {
+  CloudSyncStatus,
+  ComputedPlayerRatings,
+  PlayerProfile,
+  PlayerStatKey,
+} from '../types';
+import {
+  AGE_GROUP_OPTIONS,
+  ASSETS,
+  BASEBALL_FIELD_POSITIONS,
+  BATS_THROWS_OPTIONS,
+  GENDER_OPTIONS,
+  PLAYER_POSITION_OPTIONS,
+} from '../data/trainingData';
+import { getPesStatColor } from '../utils/playerRatings';
+import { ResilientImage } from './ResilientImage';
+
+interface PlayerProfileSheetProps {
+  open: boolean;
+  onClose: () => void;
+  profile: PlayerProfile;
+  ratings: ComputedPlayerRatings;
+  onUpdateProfile: (next: PlayerProfile) => void;
+  user: User | null;
+  authReady: boolean;
+  syncStatus: CloudSyncStatus;
+  lastCloudSyncAt: number | null;
+  syncError: string | null;
+  onSignInGoogle: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onForceCloudSync: () => Promise<void>;
+}
+
+const HEX_ANGLES = [-90, -30, 30, 90, 150, 210]; // Top, Top-Right, Bottom-Right, Bottom, Bottom-Left, Top-Left
+
+function polarPoint(cx: number, cy: number, radius: number, angleDeg: number) {
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: cx + radius * Math.cos(rad),
+    y: cy + radius * Math.sin(rad),
+  };
+}
+
+function normalizeStatToRadius(value: number, maxRadius: number): number {
+  // Scale 40..99 into 18%..100% of radius so PES radar shape looks dynamic and readable
+  const clamped = Math.max(40, Math.min(99, value));
+  const ratio = 0.18 + ((clamped - 40) / 59) * 0.82;
+  return ratio * maxRadius;
+}
+
+function formatSyncTime(ts: number | null): string {
+  if (!ts) return '尚未同步';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function PlayerProfileSheet({
+  open,
+  onClose,
+  profile,
+  ratings,
+  onUpdateProfile,
+  user,
+  authReady,
+  syncStatus,
+  lastCloudSyncAt,
+  syncError,
+  onSignInGoogle,
+  onSignOut,
+  onForceCloudSync,
+}: PlayerProfileSheetProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<PlayerProfile>(profile);
+  const [inputValues, setInputValues] = useState<
+    Partial<Record<PlayerStatKey, string>>
+  >({});
+  const [signingIn, setSigningIn] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    if (!editing) {
+      setDraft(profile);
+    }
+  }, [profile, editing]);
+
+  useEffect(() => {
+    if (!open) {
+      setEditing(false);
+      setInputValues({});
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const activeProfile = editing ? draft : profile;
+  const positionShort = activeProfile.position.split(' ')[0] || 'SS';
+
+  // Hexagonal Radar geometry
+  const cx = 160;
+  const cy = 128;
+  const maxR = 84;
+  const rings = [0.25, 0.5, 0.75, 1];
+
+  const basePolygonPoints = ratings.stats
+    .map((stat, idx) => {
+      const r = normalizeStatToRadius(stat.base, maxR);
+      const pt = polarPoint(cx, cy, r, HEX_ANGLES[idx]);
+      return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  const totalPolygonPoints = ratings.stats
+    .map((stat, idx) => {
+      const r = normalizeStatToRadius(stat.total, maxR);
+      const pt = polarPoint(cx, cy, r, HEX_ANGLES[idx]);
+      return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  const handleSaveEdit = () => {
+    const cleanedName = draft.name.trim().slice(0, 40) || 'Leo';
+    onUpdateProfile({
+      ...draft,
+      name: cleanedName,
+      jerseyNumber: Math.max(0, Math.min(99, Math.round(draft.jerseyNumber))),
+      gender: draft.gender.trim().slice(0, 16) || '男',
+      age: Math.max(4, Math.min(99, Math.round(draft.age || 9))),
+      heightCm: Math.max(80, Math.min(230, Math.round(draft.heightCm || 138))),
+      location: draft.location.trim().slice(0, 40),
+      clubName: draft.clubName.trim().slice(0, 48),
+    });
+    setEditing(false);
+  };
+
+  const updateStatTotal = (
+    key: PlayerStatKey,
+    desiredTotal: number,
+    bonus: number,
+  ) => {
+    const minTotal = Math.min(99, 40 + bonus);
+    const clampedTotal = Math.max(
+      minTotal,
+      Math.min(99, Math.round(desiredTotal)),
+    );
+    const nextBase = Math.max(40, Math.min(99, clampedTotal - bonus));
+    const nextBaseStats = {
+      ...profile.baseStats,
+      [key]: nextBase,
+    };
+    setDraft((prev) => ({
+      ...prev,
+      baseStats: {
+        ...prev.baseStats,
+        [key]: nextBase,
+      },
+    }));
+    onUpdateProfile({
+      ...profile,
+      baseStats: nextBaseStats,
+    });
+  };
+
+  const commitStatInput = (key: PlayerStatKey, bonus: number) => {
+    const raw = inputValues[key];
+    setInputValues((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    if (raw === undefined || raw.trim() === '') return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    updateStatTotal(key, parsed, bonus);
+  };
+
+  const togglePreferredPosition = (code: string) => {
+    const current = profile.preferredPositions ?? [];
+    const exists = current.includes(code);
+    const nextPositions = exists
+      ? current.filter((p) => p !== code)
+      : [...current, code].slice(0, 9);
+
+    setDraft((prev) => ({
+      ...prev,
+      preferredPositions: nextPositions,
+    }));
+    onUpdateProfile({
+      ...profile,
+      preferredPositions: nextPositions,
+    });
+  };
+
+  const handleGoogleLoginClick = async () => {
+    setSigningIn(true);
+    try {
+      await onSignInGoogle();
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    setSigningOut(true);
+    try {
+      await onSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const ovrPalette = getPesStatColor(ratings.ovr);
+
+  return (
+    <div
+      className="absolute inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-end justify-center"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="球员属性卡与云端同步"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-h-[90%] bg-light-surface rounded-t-[28px] shadow-2xl border-t border-light-outline-variant/60 flex flex-col overflow-hidden"
+      >
+        {/* iOS Drag Handle */}
+        <div className="pt-2.5 pb-1.5 flex justify-center shrink-0">
+          <span className="w-10 h-1 rounded-full bg-light-outline-variant" />
+        </div>
+
+        {/* Sheet Header */}
+        <div className="px-4 pb-3 flex items-center justify-between gap-2 border-b border-light-outline-variant/50 shrink-0">
+          <div>
+            <h2 className="font-headline text-[17px] font-extrabold text-light-on-surface leading-tight">
+              球员属性卡 · PES 能力雷达
+            </h2>
+            <p className="text-[11px] text-light-on-surface-variant">
+              能力值随每日打卡、AI 动作分析与护臂训练实时成长
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭球员属性卡"
+            className="w-8 h-8 rounded-full bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center text-light-on-surface active:scale-95 transition-transform"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto ios-scroll px-4 pt-3.5 pb-6 space-y-4">
+          {/* 1. PES / eFootball Foil Player Card */}
+          <section className="relative overflow-hidden rounded-[22px] bg-gradient-to-br from-[#0F1C34] via-[#182B4D] to-[#0B1424] text-white p-4 shadow-md border border-[#F5B942]/35">
+            {/* Subtle baseball diamond geometric accent */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-10 -top-10 w-40 h-40 rounded-3xl rotate-45 border border-[#F5B942]/20 bg-[#F5B942]/5"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -left-8 -bottom-12 w-32 h-32 rounded-full bg-[#22C55E]/10 blur-2xl"
+            />
+
+            <div className="relative flex items-start justify-between gap-3">
+              {/* Left OVR + Position Stack (Classic PES Card Layout) */}
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="flex flex-col items-center justify-center min-w-[58px] py-1 px-2 rounded-2xl bg-white/8 border border-[#F5B942]/35 backdrop-blur-sm">
+                  <span className="text-[9px] font-mono font-bold tracking-widest text-[#F5B942]">
+                    OVR
+                  </span>
+                  <span className="font-mono text-[32px] leading-none font-extrabold tabular-nums text-white mt-0.5">
+                    {ratings.ovr}
+                  </span>
+                  <span className="mt-1 px-1.5 py-0.5 rounded-md bg-[#F5B942] text-[#0F1C34] font-mono text-[10px] font-extrabold leading-none">
+                    {positionShort}
+                  </span>
+                </div>
+
+                {/* Avatar + Identity */}
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="relative shrink-0">
+                    <ResilientImage
+                      src={ASSETS.avatarLeo}
+                      alt={`${activeProfile.name} 头像`}
+                      fallbackTitle={activeProfile.name}
+                      className="w-14 h-14 rounded-2xl object-cover border-2 border-[#F5B942]/80 shadow-sm"
+                    />
+                    <span className="absolute -bottom-1.5 -right-1.5 px-1.5 py-0.5 rounded-md bg-[#0F1C34] border border-[#F5B942]/60 font-mono text-[10px] font-bold text-[#F5B942] tabular-nums">
+                      #{activeProfile.jerseyNumber}
+                    </span>
+                  </div>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-headline text-[19px] font-extrabold tracking-tight truncate">
+                        {activeProfile.name}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-white/80 truncate mt-0.5">
+                      {activeProfile.position} · {activeProfile.ageGroup}
+                    </p>
+                    <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 rounded-full bg-white/12 text-[10px] font-medium text-white/95">
+                        {activeProfile.batsThrows}
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#F5B942]/20 border border-[#F5B942]/40 text-[10px] font-semibold text-[#FDE08D]">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        {ratings.tierLabel}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Edit Toggle Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (editing) {
+                    handleSaveEdit();
+                  } else {
+                    setDraft(profile);
+                    setEditing(true);
+                  }
+                }}
+                className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-transform active:scale-95 ${
+                  editing
+                    ? 'bg-[#22C55E] text-[#052E16]'
+                    : 'bg-white/12 hover:bg-white/18 text-white border border-white/15'
+                }`}
+              >
+                {editing ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>保存</span>
+                  </>
+                ) : (
+                  <>
+                    <Edit3 className="w-3 h-3" />
+                    <span>编辑</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Basic Bio Strip: Club, Location, Gender, Age, Height */}
+            <div className="relative mt-3 pt-2.5 border-t border-white/12 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-white/85">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Building2 className="w-3.5 h-3.5 text-[#F5B942] shrink-0" />
+                  <span className="font-semibold truncate">
+                    {activeProfile.clubName || '未填写俱乐部 / 培训部'}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 shrink-0 text-white/75">
+                  <MapPin className="w-3 h-3 text-[#86EFAC] shrink-0" />
+                  <span className="truncate max-w-[110px]">
+                    {activeProfile.location || '未填写地区'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                <div className="rounded-lg bg-white/8 px-2 py-1 flex items-center justify-between">
+                  <span className="text-white/60 text-[10px]">性别</span>
+                  <span className="font-semibold text-white">
+                    {activeProfile.gender}
+                  </span>
+                </div>
+                <div className="rounded-lg bg-white/8 px-2 py-1 flex items-center justify-between">
+                  <span className="text-white/60 text-[10px]">年龄</span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {activeProfile.age} 岁
+                  </span>
+                </div>
+                <div className="rounded-lg bg-white/8 px-2 py-1 flex items-center justify-between">
+                  <span className="text-white/60 text-[10px]">身高</span>
+                  <span className="font-mono font-bold text-white tabular-nums">
+                    {activeProfile.heightCm} cm
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Secondary Baseball KPIs Strip */}
+            <div className="relative mt-2.5 pt-2.5 border-t border-white/12 grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-white/7 px-2.5 py-1.5 text-center">
+                <div className="text-[10px] text-white/65">挥棒初速</div>
+                <div className="font-mono text-[14px] font-bold text-[#FDE08D] tabular-nums">
+                  {ratings.exitVeloMph} MPH
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/7 px-2.5 py-1.5 text-center">
+                <div className="text-[10px] text-white/65">棒球球商</div>
+                <div className="font-mono text-[14px] font-bold text-[#86EFAC] tabular-nums">
+                  {ratings.baseballIq}
+                </div>
+              </div>
+              <div className="rounded-xl bg-white/7 px-2.5 py-1.5 text-center">
+                <div className="text-[10px] text-white/65">护臂指数</div>
+                <div className="font-mono text-[14px] font-bold text-white tabular-nums">
+                  {ratings.armHealthIndex}%
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Inline Identity Editor (Visible when editing) */}
+          {editing ? (
+            <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-3.5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-bold text-light-on-surface">
+                  自定义球员信息（保存后自动同步云端）
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(profile);
+                    setEditing(false);
+                  }}
+                  className="text-[11px] font-medium text-light-on-surface-variant"
+                >
+                  取消
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="col-span-2 block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    球员姓名
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={draft.name}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    球衣号码
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={99}
+                    value={draft.jerseyNumber}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        jerseyNumber: Math.max(
+                          0,
+                          Math.min(99, Number(e.target.value) || 0),
+                        ),
+                      }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    主打位置
+                  </span>
+                  <select
+                    value={draft.position}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, position: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2 rounded-xl bg-light-surface border border-light-outline-variant text-[11px] font-semibold text-light-on-surface"
+                  >
+                    {PLAYER_POSITION_OPTIONS.map((pos) => (
+                      <option key={pos} value={pos}>
+                        {pos}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    投打习惯
+                  </span>
+                  <select
+                    value={draft.batsThrows}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, batsThrows: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2 rounded-xl bg-light-surface border border-light-outline-variant text-[11px] font-semibold text-light-on-surface"
+                  >
+                    {BATS_THROWS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    组别
+                  </span>
+                  <select
+                    value={draft.ageGroup}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, ageGroup: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2 rounded-xl bg-light-surface border border-light-outline-variant text-[11px] font-semibold text-light-on-surface"
+                  >
+                    {AGE_GROUP_OPTIONS.map((age) => (
+                      <option key={age} value={age}>
+                        {age}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    性别
+                  </span>
+                  <select
+                    value={draft.gender}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, gender: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2 rounded-xl bg-light-surface border border-light-outline-variant text-xs font-semibold text-light-on-surface"
+                  >
+                    {GENDER_OPTIONS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    年龄（岁）
+                  </span>
+                  <input
+                    type="number"
+                    min={4}
+                    max={99}
+                    value={draft.age}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        age: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    身高（cm）
+                  </span>
+                  <input
+                    type="number"
+                    min={80}
+                    max={230}
+                    value={draft.heightCm}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        heightCm: Number(e.target.value) || 0,
+                      }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-5 gap-2">
+                <label className="col-span-2 block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    所在地
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    placeholder="例如：巴黎 / 上海"
+                    value={draft.location}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, location: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+
+                <label className="col-span-3 block">
+                  <span className="text-[10px] font-medium text-light-on-surface-variant">
+                    所属培训部 / 俱乐部
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={48}
+                    placeholder="例如：钻石棒球俱乐部"
+                    value={draft.clubName}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, clubName: e.target.value }))
+                    }
+                    className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
+                  />
+                </label>
+              </div>
+
+              <p className="text-[10px] text-light-on-surface-variant">
+                提示：下方守位图与 6 项运动能力随时可直接点选或拖动实时调节。
+              </p>
+            </section>
+          ) : null}
+
+          {/* 1.5 PES-Style Interactive Baseball Preferred Positions Map */}
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
+                  场上偏好位置
+                </h3>
+                <p className="text-[10px] text-light-on-surface-variant mt-0.5">
+                  点击球场守位即可点亮或取消偏好位置（支持多选）
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] text-light-on-surface-variant shrink-0 pt-0.5">
+                <span className="inline-flex items-center gap-1 font-semibold text-[#B45309]">
+                  <span className="w-2 h-2 rounded-full bg-[#F5B942]" />
+                  主打
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[#12803E]">
+                  <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+                  偏好
+                </span>
+              </div>
+            </div>
+
+            {/* Baseball Diamond Interactive Field */}
+            <div className="relative w-full aspect-[16/10.5] rounded-2xl overflow-hidden border border-[#14532D]/25 bg-[#124A2A] select-none">
+              <svg
+                viewBox="0 0 320 210"
+                className="absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
+                <defs>
+                  <radialGradient id="diamondTurf" cx="50%" cy="85%" r="85%">
+                    <stop offset="0%" stopColor="#1E7B44" />
+                    <stop offset="65%" stopColor="#156035" />
+                    <stop offset="100%" stopColor="#0E4425" />
+                  </radialGradient>
+                </defs>
+
+                {/* Stadium Turf Background */}
+                <rect width="320" height="210" fill="url(#diamondTurf)" />
+
+                {/* Subtle Mowed Grass Stripes */}
+                <g opacity="0.12" fill="#FFFFFF">
+                  <rect x="0" y="0" width="320" height="18" />
+                  <rect x="0" y="36" width="320" height="18" />
+                  <rect x="0" y="72" width="320" height="18" />
+                  <rect x="0" y="108" width="320" height="18" />
+                  <rect x="0" y="144" width="320" height="18" />
+                  <rect x="0" y="180" width="320" height="18" />
+                </g>
+
+                {/* Outfield Warning Track Fence Arc */}
+                <path
+                  d="M 16 120 A 158 148 0 0 1 304 120 L 160 198 Z"
+                  fill="#186D3B"
+                  stroke="rgba(255,255,255,0.35)"
+                  strokeWidth="1.5"
+                />
+
+                {/* Infield Dirt Arc */}
+                <path
+                  d="M 76 132 A 90 82 0 0 1 244 132 L 160 194 Z"
+                  fill="#C69563"
+                  opacity="0.92"
+                />
+
+                {/* Infield Inner Grass Diamond */}
+                <polygon
+                  points="160,96 212,140 160,184 108,140"
+                  fill="#19733E"
+                />
+
+                {/* Foul Lines */}
+                <line
+                  x1="160"
+                  y1="192"
+                  x2="22"
+                  y2="117"
+                  stroke="rgba(255,255,255,0.72)"
+                  strokeWidth="1.5"
+                />
+                <line
+                  x1="160"
+                  y1="192"
+                  x2="298"
+                  y2="117"
+                  stroke="rgba(255,255,255,0.72)"
+                  strokeWidth="1.5"
+                />
+
+                {/* Pitcher's Mound */}
+                <circle cx="160" cy="140" r="10" fill="#C69563" />
+                <rect
+                  x="155"
+                  y="139"
+                  width="10"
+                  height="2.5"
+                  rx="1"
+                  fill="#FFFFFF"
+                />
+
+                {/* Bases (1B, 2B, 3B) & Home Plate */}
+                <rect
+                  x="156"
+                  y="92"
+                  width="8"
+                  height="8"
+                  transform="rotate(45 160 96)"
+                  fill="#FFFFFF"
+                />
+                <rect
+                  x="208"
+                  y="136"
+                  width="8"
+                  height="8"
+                  transform="rotate(45 212 140)"
+                  fill="#FFFFFF"
+                />
+                <rect
+                  x="104"
+                  y="136"
+                  width="8"
+                  height="8"
+                  transform="rotate(45 108 140)"
+                  fill="#FFFFFF"
+                />
+                <polygon
+                  points="160,196 155,191 155,187 165,187 165,191"
+                  fill="#FFFFFF"
+                />
+              </svg>
+
+              {/* 9 Interactive Position Nodes */}
+              {BASEBALL_FIELD_POSITIONS.map((pos) => {
+                const isPrimary = positionShort === pos.code;
+                const isPreferred = (
+                  activeProfile.preferredPositions ?? []
+                ).includes(pos.code);
+
+                return (
+                  <button
+                    key={pos.code}
+                    type="button"
+                    onClick={() => togglePreferredPosition(pos.code)}
+                    aria-pressed={isPreferred || isPrimary}
+                    aria-label={`${pos.label} ${pos.code}，${
+                      isPrimary
+                        ? '当前主打位置'
+                        : isPreferred
+                          ? '已设为偏好位置，点击取消'
+                          : '点击设为偏好位置'
+                    }`}
+                    style={{
+                      left: `${pos.xPct}%`,
+                      top: `${pos.yPct}%`,
+                    }}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 min-w-[38px] px-2 py-1 rounded-full font-mono text-[11px] font-extrabold leading-none tracking-tight transition-all active:scale-90 border shadow-sm ${
+                      isPrimary
+                        ? 'bg-[#F5B942] text-[#0F1C34] border-white ring-2 ring-[#F5B942]/45 scale-105'
+                        : isPreferred
+                          ? 'bg-[#16A34A] text-white border-white/90 ring-2 ring-[#22C55E]/40'
+                          : 'bg-[#0F1C34]/75 text-white/80 border-white/30 hover:bg-[#0F1C34]/95'
+                    }`}
+                  >
+                    {pos.code}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Selected Preferred Positions Chinese Summary */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(activeProfile.preferredPositions ?? []).length > 0 ? (
+                BASEBALL_FIELD_POSITIONS.filter((pos) =>
+                  (activeProfile.preferredPositions ?? []).includes(pos.code),
+                ).map((pos) => {
+                  const isPrimary = positionShort === pos.code;
+                  return (
+                    <button
+                      key={pos.code}
+                      type="button"
+                      onClick={() => togglePreferredPosition(pos.code)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-transform active:scale-95 border ${
+                        isPrimary
+                          ? 'bg-[#FEF7E6] text-[#92400E] border-[#F5B942]/50'
+                          : 'bg-[#EDF8F1] text-[#115E30] border-[#BBE5CB]'
+                      }`}
+                    >
+                      <span className="font-mono font-bold">{pos.code}</span>
+                      <span>{pos.label}</span>
+                      {isPrimary ? (
+                        <span className="text-[9px] opacity-80">· 主打</span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              ) : (
+                <span className="text-[11px] text-light-on-surface-variant">
+                  暂未选择偏好守位，点击上方球场圆点即可添加
+                </span>
+              )}
+            </div>
+          </section>
+
+          {/* 2. PES Six-Axis Hexagonal Radar Chart */}
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div>
+                <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
+                  六维能力雷达图
+                </h3>
+                <p className="text-[11px] text-light-on-surface-variant">
+                  综合评定 <span className={`font-mono font-bold ${ovrPalette.text}`}>{ratings.ovr}</span> · 实线含近期训练成长加成
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5 text-[10px] text-light-on-surface-variant shrink-0">
+                <span className="inline-flex items-center gap-1">
+                  <span className="w-2.5 h-0.5 bg-[#94A3B8] border-t border-dashed border-[#64748B]" />
+                  基础
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[#12803E]">
+                  <span className="w-2.5 h-2.5 rounded-xs bg-[#12803E]/25 border border-[#12803E]" />
+                  当前
+                </span>
+              </div>
+            </div>
+
+            <div className="w-full flex justify-center">
+              <svg
+                viewBox="0 0 320 256"
+                className="w-full max-w-[310px] h-auto select-none"
+                role="img"
+                aria-label="PES 风格六维棒球能力雷达图"
+              >
+                <defs>
+                  <linearGradient id="pesRadarFill" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#12803E" stopOpacity="0.34" />
+                    <stop offset="100%" stopColor="#D97706" stopOpacity="0.22" />
+                  </linearGradient>
+                </defs>
+
+                {/* Concentric Hexagon Grid Rings */}
+                {rings.map((ratio) => {
+                  const pts = HEX_ANGLES.map((angle) => {
+                    const p = polarPoint(cx, cy, maxR * ratio, angle);
+                    return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+                  }).join(' ');
+                  return (
+                    <polygon
+                      key={ratio}
+                      points={pts}
+                      fill={ratio === 1 ? '#F8FAFC' : 'none'}
+                      stroke={ratio === 1 ? '#CBD5E1' : '#E2E8F0'}
+                      strokeWidth={ratio === 1 ? 1.2 : 1}
+                    />
+                  );
+                })}
+
+                {/* Radial Axes */}
+                {HEX_ANGLES.map((angle) => {
+                  const end = polarPoint(cx, cy, maxR, angle);
+                  return (
+                    <line
+                      key={angle}
+                      x1={cx}
+                      y1={cy}
+                      x2={end.x}
+                      y2={end.y}
+                      stroke="#E2E8F0"
+                      strokeWidth="1"
+                    />
+                  );
+                })}
+
+                {/* Base Ability Polygon (Dashed Reference) */}
+                <polygon
+                  points={basePolygonPoints}
+                  fill="rgba(100, 116, 139, 0.08)"
+                  stroke="#94A3B8"
+                  strokeWidth="1.3"
+                  strokeDasharray="3.5 3"
+                />
+
+                {/* Current Total Ability Polygon */}
+                <polygon
+                  points={totalPolygonPoints}
+                  fill="url(#pesRadarFill)"
+                  stroke="#12803E"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+
+                {/* Vertex Dots & PES Labels */}
+                {ratings.stats.map((stat, idx) => {
+                  const angle = HEX_ANGLES[idx];
+                  const valR = normalizeStatToRadius(stat.total, maxR);
+                  const dot = polarPoint(cx, cy, valR, angle);
+                  const labelPt = polarPoint(cx, cy, maxR + 24, angle);
+                  const color = getPesStatColor(stat.total);
+
+                  const textAnchor =
+                    angle === -90 || angle === 90
+                      ? 'middle'
+                      : angle === -30 || angle === 30
+                        ? 'start'
+                        : 'end';
+
+                  const labelDy = angle === -90 ? -6 : angle === 90 ? 10 : 0;
+
+                  return (
+                    <g key={stat.key}>
+                      <circle
+                        cx={dot.x}
+                        cy={dot.y}
+                        r="4"
+                        fill={color.hex}
+                        stroke="#FFFFFF"
+                        strokeWidth="1.8"
+                      />
+                      <text
+                        x={labelPt.x}
+                        y={labelPt.y + labelDy - 3}
+                        textAnchor={textAnchor}
+                        className="fill-[#1C2D4A] text-[11px] font-bold"
+                      >
+                        {stat.label}
+                      </text>
+                      <text
+                        x={labelPt.x}
+                        y={labelPt.y + labelDy + 11}
+                        textAnchor={textAnchor}
+                        fill={color.hex}
+                        className="font-mono text-[12px] font-extrabold"
+                      >
+                        {stat.total}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          </section>
+
+          {/* 3. PES Color-Coded Attribute Bars (Interactive Sliders + Direct Numeric Input) */}
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
+                  各项运动能力明细
+                </h3>
+                <p className="text-[10px] text-light-on-surface-variant mt-0.5">
+                  支持直接点击数值输入，或左右拖动滑块实时调整
+                </p>
+              </div>
+              <span className="text-[10px] font-mono text-light-on-surface-variant shrink-0 pt-0.5">
+                85+ 绿 · 75+ 金 · 65+ 蓝
+              </span>
+            </div>
+
+            <div className="space-y-3.5">
+              {ratings.stats.map((stat) => {
+                const palette = getPesStatColor(stat.total);
+                const thumbPercent = Math.max(
+                  0,
+                  Math.min(100, ((stat.total - 40) / 59) * 100),
+                );
+                const displayValue =
+                  inputValues[stat.key] !== undefined
+                    ? inputValues[stat.key]
+                    : String(stat.total);
+
+                return (
+                  <div key={stat.key} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span className="text-[13px] font-bold text-light-on-surface">
+                          {stat.label}
+                        </span>
+                        <span className="font-mono text-[10px] font-semibold tracking-wider text-light-on-surface-variant">
+                          {stat.enLabel}
+                        </span>
+                        {stat.bonus > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-[#EDF8F1] text-[#115E30] font-mono text-[10px] font-bold tabular-nums">
+                            训练 +{stat.bonus}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-mono text-light-on-surface-variant tabular-nums">
+                          基础 {stat.base}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          maxLength={2}
+                          aria-label={`${stat.label}能力数值（范围 ${Math.min(99, 40 + stat.bonus)} 到 99）`}
+                          value={displayValue}
+                          onFocus={(e) => {
+                            setInputValues((prev) => ({
+                              ...prev,
+                              [stat.key]: String(stat.total),
+                            }));
+                            e.currentTarget.select();
+                          }}
+                          onChange={(e) => {
+                            const digits = e.target.value
+                              .replace(/\D/g, '')
+                              .slice(0, 2);
+                            setInputValues((prev) => ({
+                              ...prev,
+                              [stat.key]: digits,
+                            }));
+                            if (digits.length === 2) {
+                              const num = Number(digits);
+                              if (num >= 40 && num <= 99) {
+                                updateStatTotal(stat.key, num, stat.bonus);
+                              }
+                            }
+                          }}
+                          onBlur={() => commitStatInput(stat.key, stat.bonus)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className={`w-[44px] h-7 text-center rounded-lg font-mono text-[13px] font-extrabold tabular-nums border border-current/20 transition-colors focus:outline-none focus:ring-2 focus:ring-[#1C2D4A]/25 ${palette.pillBg} ${palette.pillText}`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Custom Tactile PES Slider Track */}
+                    <div className="relative h-6 flex items-center select-none touch-pan-y">
+                      <div className="w-full h-2 rounded-full bg-[#EEF2F6] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-colors duration-150 ${palette.bar}`}
+                          style={{ width: `${thumbPercent}%` }}
+                        />
+                      </div>
+
+                      {/* Visible Slider Thumb */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[18px] h-[18px] rounded-full bg-white shadow-[0_1px_4px_rgba(15,28,52,0.28)] border-[2.5px] transition-colors duration-150"
+                        style={{
+                          left: `clamp(9px, ${thumbPercent}%, calc(100% - 9px))`,
+                          borderColor: palette.hex,
+                        }}
+                      />
+
+                      {/* Native Accessible Range Input Overlay */}
+                      <input
+                        type="range"
+                        min={40}
+                        max={99}
+                        step={1}
+                        aria-label={`拖动调整${stat.label}能力值`}
+                        value={stat.total}
+                        onChange={(e) => {
+                          setInputValues((prev) => {
+                            if (prev[stat.key] === undefined) return prev;
+                            const next = { ...prev };
+                            delete next[stat.key];
+                            return next;
+                          });
+                          updateStatTotal(
+                            stat.key,
+                            Number(e.target.value),
+                            stat.bonus,
+                          );
+                        }}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+                      />
+                    </div>
+
+                    <p className="text-[10px] text-light-on-surface-variant leading-tight">
+                      {stat.hint}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 4. Multi-Device Cloud Account & Sync Card */}
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    user
+                      ? 'bg-[#EDF8F1] text-[#12803E]'
+                      : 'bg-light-surface-container-low text-light-primary'
+                  }`}
+                >
+                  {user ? (
+                    <Cloud className="w-4 h-4" />
+                  ) : (
+                    <CloudOff className="w-4 h-4" />
+                  )}
+                </div>
+                <div>
+                  <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
+                    多设备云端同步
+                  </h3>
+                  <p className="text-[11px] text-light-on-surface-variant">
+                    {user
+                      ? '手机与 iPad 自动同步训练进度与属性卡'
+                      : '登录后自动云端备份，换设备不丢记录'}
+                  </p>
+                </div>
+              </div>
+
+              {user ? (
+                <span
+                  className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    syncStatus === 'synced'
+                      ? 'bg-[#EDF8F1] text-[#115E30]'
+                      : syncStatus === 'error'
+                        ? 'bg-[#FFF2F0] text-[#931F0E]'
+                        : 'bg-[#FEF7E6] text-[#92400E]'
+                  }`}
+                >
+                  {syncStatus === 'synced'
+                    ? '已云端同步'
+                    : syncStatus === 'syncing' || syncStatus === 'connecting'
+                      ? '同步中...'
+                      : syncStatus === 'error'
+                        ? '同步异常'
+                        : '本地模式'}
+                </span>
+              ) : null}
+            </div>
+
+            {!authReady ? (
+              <div className="flex items-center gap-2 text-xs text-light-on-surface-variant py-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>正在检测云端登录状态...</span>
+              </div>
+            ) : user ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-light-surface border border-light-outline-variant/70">
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Google 头像'}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-full object-cover border border-light-outline-variant shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-full bg-light-primary text-light-on-primary font-bold text-xs flex items-center justify-center shrink-0">
+                      {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-light-on-surface truncate">
+                      {user.displayName || '俱乐部家长账号'}
+                    </div>
+                    <div className="text-[11px] text-light-on-surface-variant truncate">
+                      {user.email}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] text-light-on-surface-variant">
+                      上次同步
+                    </div>
+                    <div className="font-mono text-[11px] font-semibold text-light-on-surface tabular-nums">
+                      {formatSyncTime(lastCloudSyncAt)}
+                    </div>
+                  </div>
+                </div>
+
+                {syncError ? (
+                  <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
+                    {syncError}
+                  </p>
+                ) : null}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={syncStatus === 'syncing'}
+                    onClick={() => {
+                      void onForceCloudSync();
+                    }}
+                    className="min-h-[40px] rounded-xl bg-[#EDF8F1] border border-[#BBE5CB] text-[#115E30] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        syncStatus === 'syncing' ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>立即同步</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={signingOut}
+                    onClick={() => {
+                      void handleSignOutClick();
+                    }}
+                    className="min-h-[40px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{signingOut ? '退出中...' : '退出登录'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {syncError ? (
+                  <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
+                    {syncError}
+                  </p>
+                ) : null}
+
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => {
+                    void handleGoogleLoginClick();
+                  }}
+                  className="w-full min-h-[44px] rounded-2xl bg-light-primary text-light-on-primary text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60 shadow-xs"
+                >
+                  {signingIn ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <LogIn className="w-4 h-4" />
+                  )}
+                  <span>
+                    {signingIn
+                      ? '正在连接 Google 账号...'
+                      : '使用 Google 账号开启云端同步'}
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-1.5 text-[10px] text-light-on-surface-variant">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#12803E] shrink-0" />
+                  <span>仅本人账号可访问私人训练数据，离线时仍保留本地记录。</span>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

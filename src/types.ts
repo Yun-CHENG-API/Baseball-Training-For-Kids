@@ -1,0 +1,199 @@
+export type AppView =
+  | 'hub'
+  | 'form-lab'
+  | 'rules'
+  | 'players'
+  | 'batting-planner'
+  | 'pitching-builder';
+
+export type DailyDrillCategory = 'baseball' | 'physical';
+
+export interface DailyDrill {
+  id: string;
+  category: DailyDrillCategory;
+  subGroup?: string;
+  title: string;
+  subtitle: string;
+  doneSubtitle: string;
+  durationMin: number;
+  repsLabel: string;
+  targetReps?: number;
+  repUnit?: string;
+  icon: 'baseball' | 'bolt' | 'sprint' | 'dumbbell';
+  done: boolean;
+}
+
+export interface BattingRound {
+  id: string;
+  title: string;
+  cue: string;
+  swings: number;
+  durationMin: number;
+  icon: 'baseball' | 'target' | 'bolt' | 'timer';
+  defaultSelected: boolean;
+}
+
+export interface PitchingDrill {
+  id: string;
+  title: string;
+  cue: string;
+  throws: number;
+  durationMin: number;
+  icon: 'gesture' | 'balance' | 'target' | 'towel';
+  defaultSelected: boolean;
+}
+
+export interface FormFinding {
+  id: string;
+  category: 'swing' | 'pitch';
+  status: 'needs-work' | 'strength';
+  statusLabel: string;
+  metricLabel: string;
+  title: string;
+  description: string;
+  actionLabel?: string;
+  targetView?: 'batting-planner' | 'pitching-builder';
+  targetDrillId?: string;
+}
+
+export interface RecordedSession {
+  id: string;
+  type: 'swing' | 'pitch';
+  title: string;
+  timestamp: string;
+  score: number;
+  speedMph?: number;
+  aiPowered?: boolean;
+  notes: string;
+  phases: {
+    label: string;
+    leoMetric: string;
+    proMetric: string;
+    feedback: string;
+  }[];
+  findings?: FormFinding[];
+}
+
+export interface PitchLogEntry {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  pitches: number;
+  context: 'bullpen' | 'game';
+  armFeel: 'great' | 'normal' | 'tired';
+  note?: string;
+}
+
+export interface TrainingCheckIn {
+  dateKey: string; // YYYY-MM-DD
+  minutes: number;
+  drillsCompleted: number;
+  swings: number;
+  pitches: number;
+}
+
+export interface RuleQuizItem {
+  id: string;
+  badge: string;
+  questionTitle: string;
+  scenario: string;
+  options: {
+    id: string;
+    label: string;
+    isCorrect: boolean;
+  }[];
+  correctFeedback: string;
+  wrongFeedback: string;
+}
+
+export interface BaseballRule {
+  id: string;
+  category: 'baserunning' | 'pitching';
+  title: string;
+  summary: string;
+  example: string;
+  icon: 'check' | 'sprint' | 'zone' | 'baseball';
+  mastered: boolean;
+}
+
+export type SyncIntervalDays = 7 | 14 | 0;
+
+export interface ProBreakdown {
+  id: string;
+  player: string;
+  team: string;
+  category: 'hitting' | 'pitching';
+  title: string;
+  subtitle: string;
+  duration: string;
+  youtubeId: string;
+  channel: string;
+  isNew?: boolean;
+  publishedAt?: string;
+  source?: 'curated' | 'youtube-sync';
+  syncedAt?: number;
+  image: string;
+  fallbackImage?: string;
+  phases: {
+    name: string;
+    timestamp: string;
+    startSec: number;
+    cue: string;
+    keyAngle: string;
+  }[];
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  time: string;
+  read: boolean;
+  targetView?: AppView;
+}
+
+export interface PlayerBaseStats {
+  contact: number; // 打击 Contact (40-99)
+  power: number; // 长打 Power (40-99)
+  control: number; // 控球 Control (40-99)
+  fielding: number; // 守备 Fielding (40-99)
+  speed: number; // 速度 Speed (40-99)
+  stamina: number; // 体能 Stamina (40-99)
+}
+
+export interface PlayerProfile {
+  name: string;
+  jerseyNumber: number;
+  position: string;
+  preferredPositions: string[];
+  batsThrows: string;
+  ageGroup: string;
+  gender: string;
+  age: number;
+  heightCm: number;
+  location: string;
+  clubName: string;
+  baseStats: PlayerBaseStats;
+}
+
+export type PlayerStatKey = keyof PlayerBaseStats;
+
+export interface ComputedStatItem {
+  key: PlayerStatKey;
+  label: string;
+  enLabel: string;
+  base: number;
+  bonus: number;
+  total: number;
+  hint: string;
+}
+
+export interface ComputedPlayerRatings {
+  ovr: number;
+  tierLabel: string;
+  stats: ComputedStatItem[];
+  exitVeloMph: number;
+  baseballIq: number;
+  armHealthIndex: number;
+}
+
+export type CloudSyncStatus = 'offline' | 'connecting' | 'synced' | 'syncing' | 'error';

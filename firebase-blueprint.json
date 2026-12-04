@@ -1,0 +1,106 @@
+{
+  "entities": {
+    "UserTrainingProfile": {
+      "title": "UserTrainingProfile",
+      "description": "Per-user youth baseball training progress, PES-style player attribute card, Pitch Smart logs, AI form diagnostics, and YouTube synced favorites.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning athlete/parent account.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerProfile": {
+          "type": "object",
+          "description": "Athlete identity card details (name, jersey, position, preferredPositions, bats/throws, age group, gender, age, heightCm, location, clubName) and base PES-style attribute ratings."
+        },
+        "drills": {
+          "type": "array",
+          "description": "Selected daily baseball and physical training drills (max 30)."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Baseball rules mastery list (max 20)."
+        },
+        "sessions": {
+          "type": "array",
+          "description": "Recorded and AI-analyzed swing/pitch sessions (max 30)."
+        },
+        "formFindings": {
+          "type": "array",
+          "description": "Latest coaching & AI mechanics findings (max 20)."
+        },
+        "pitchLogs": {
+          "type": "array",
+          "description": "Pitch Smart U10 pitch-count history entries (max 60)."
+        },
+        "checkIns": {
+          "type": "array",
+          "description": "Daily training check-in records for streak and monthly calendar (max 90)."
+        },
+        "savedProIds": {
+          "type": "array",
+          "description": "Locked/bookmarked pro YouTube breakdown IDs (max 40)."
+        },
+        "proBreakdowns": {
+          "type": "array",
+          "description": "Current pro player YouTube breakdown library (max 30)."
+        },
+        "lastProSyncAt": {
+          "type": "number",
+          "description": "Epoch milliseconds of last YouTube mechanics refresh."
+        },
+        "syncIntervalDays": {
+          "type": "number",
+          "enum": [0, 7, 14],
+          "description": "Auto-refresh cadence in days (0 manual, 7 weekly, 14 biweekly)."
+        },
+        "syncGeneration": {
+          "type": "number",
+          "description": "Monotonic rotation counter for YouTube feed refreshes."
+        },
+        "hasUnreadHighlights": {
+          "type": "boolean",
+          "description": "Whether new pro highlight updates are unread."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync write."
+        }
+      },
+      "required": [
+        "ownerId",
+        "playerProfile",
+        "drills",
+        "rules",
+        "sessions",
+        "formFindings",
+        "pitchLogs",
+        "checkIns",
+        "savedProIds",
+        "proBreakdowns",
+        "lastProSyncAt",
+        "syncIntervalDays",
+        "syncGeneration",
+        "hasUnreadHighlights",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserTrainingProfile"
+      },
+      "description": "Private owner-only multi-device sync document storing the user's athlete profile, PES attributes, and training history."
+    }
+  }
+}

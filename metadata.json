@@ -1,0 +1,6 @@
+{
+  "name": "钻石棒球俱乐部 — 每日训练中心",
+  "description": "钻石棒球俱乐部青少年每日训练、打击练习计划、护臂投球生成、动作分析与棒球规则测验应用。",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
