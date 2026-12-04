@@ -62,6 +62,9 @@ export interface RecordedSession {
   type: 'swing' | 'pitch';
   title: string;
   timestamp: string;
+  createdAtMs?: number;
+  dateKey?: string; // YYYY-MM-DD
+  ageGroup?: string; // e.g. U10, U12
   score: number;
   speedMph?: number;
   aiPowered?: boolean;
@@ -82,6 +85,7 @@ export interface PitchLogEntry {
   pitches: number;
   context: 'bullpen' | 'game';
   armFeel: 'great' | 'normal' | 'tired';
+  ageGroup?: string;
   note?: string;
 }
 
@@ -91,6 +95,39 @@ export interface TrainingCheckIn {
   drillsCompleted: number;
   swings: number;
   pitches: number;
+  ageGroup?: string;
+}
+
+export interface StatSnapshot {
+  id: string;
+  dateKey: string; // YYYY-MM-DD
+  createdAtMs: number;
+  label: string; // e.g. "2026年12月 · U10"
+  ageGroup: string;
+  age: number;
+  heightCm: number;
+  batSpec?: string; // e.g. "29寸 / -10"
+  ovr: number;
+  stats: PlayerBaseStats;
+  bestSwingSpeedMph?: number;
+  monthlyMinutes?: number;
+  note?: string;
+}
+
+export interface MlbStarProfile {
+  id: string;
+  nameCn: string;
+  nameEn: string;
+  teamCn: string;
+  teamAbbr: string;
+  jerseyNumber: number;
+  position: string;
+  category: 'hitting' | 'pitching' | 'two-way';
+  batsThrows: string;
+  signatureSkill: string;
+  kidTip: string;
+  accentHex: string;
+  isCustom?: boolean;
 }
 
 export type RuleDifficulty = 'beginner' | 'intermediate' | 'pro';
@@ -178,6 +215,7 @@ export type SyncIntervalDays = 7 | 14 | 0;
 
 export interface ProBreakdown {
   id: string;
+  starId?: string;
   player: string;
   team: string;
   category: 'hitting' | 'pitching';

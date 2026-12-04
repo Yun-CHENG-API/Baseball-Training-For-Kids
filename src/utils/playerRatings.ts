@@ -13,7 +13,7 @@ import type {
   TrainingCheckIn,
 } from '../types';
 import { DEFAULT_PLAYER_PROFILE } from '../data/trainingData';
-import { computePitchSmartStatus } from './pitchSmart';
+import { computePitchSmartStatus, computeTrueStreakDays } from './pitchSmart';
 
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -69,9 +69,9 @@ export function computePlayerRatings(input: {
 
   const totalSwings = checkIns.reduce((sum, c) => sum + c.swings, 0);
   const weeklyMinutes = checkIns.slice(-7).reduce((sum, c) => sum + c.minutes, 0);
-  const streakDays = Math.max(1, checkIns.length);
+  const streakDays = computeTrueStreakDays(checkIns);
   const masteredRules = rules.filter((r) => r.mastered).length;
-  const pitchSmart = computePitchSmartStatus(pitchLogs);
+  const pitchSmart = computePitchSmartStatus(pitchLogs, undefined, profile.ageGroup || profile.age);
 
   // Training growth bonuses (capped cleanly so stats feel authentic & responsive to real effort)
   const contactBonus = clamp(

@@ -15,9 +15,12 @@ import {
   Share,
   ShieldCheck,
   Sparkles,
+  Timer,
   Trash2,
   Upload,
   Video,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -27,6 +30,8 @@ import type {
   RecordedSession,
 } from '../types';
 import { ASSETS } from '../data/trainingData';
+import { formatSessionTimestamp, toLocalDateKey } from '../utils/pitchSmart';
+import { playKidSound } from '../utils/growthAnalytics';
 import { ResilientImage } from './ResilientImage';
 import { ProMechanicsPlayer } from './ProMechanicsPlayer';
 
@@ -296,14 +301,18 @@ export function ActiveSessionModal({
   const [stepIndex, setStepIndex] = useState(0);
   const [secondsLeft, setSecondsLeft] = useState(60);
   const [running, setRunning] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [repsLogged, setRepsLogged] = useState(0);
   const [totalRepsLogged, setTotalRepsLogged] = useState(0);
   const [finished, setFinished] = useState(false);
+  const prevSecondsRef = useRef(60);
 
   useEffect(() => {
     if (!session) return;
+    const initialSec = session.steps[0]?.durationSec ?? 60;
     setStepIndex(0);
-    setSecondsLeft(session.steps[0]?.durationSec ?? 60);
+    setSecondsLeft(initialSec);
+    prevSecondsRef.current = initialSec;
     setRunning(true);
     setRepsLogged(0);
     setTotalRepsLogged(0);
@@ -318,25 +327,41 @@ export function ActiveSessionModal({
     return () => window.clearInterval(timer);
   }, [session, running, finished]);
 
+  useEffect(() => {
+    if (soundEnabled && prevSecondsRef.current > 0 && secondsLeft === 0 && session && !finished) {
+      playKidSound('timer');
+    }
+    prevSecondsRef.current = secondsLeft;
+  }, [secondsLeft, soundEnabled, session, finished]);
+
   const currentStep = session?.steps[stepIndex];
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
   const formattedTime = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
   const handleLogRep = (delta: number) => {
-    setRepsLogged((prev) => Math.max(0, prev + delta));
-    setTotalRepsLogged((prev) => Math.max(0, prev + delta));
+    setRepsLogged((prev) => {
+      const next = Math.max(0, prev + delta);
+      const actualDelta = next - prev;
+      setTotalRepsLogged((total) => Math.max(0, total + actualDelta));
+      return next;
+    });
   };
 
   const handleCompleteCurrentStep = () => {
     if (!session) return;
+    if (soundEnabled) {
+      playKidSound('success');
+    }
     if (currentStep) {
       onCompleteStep(currentStep.id);
     }
     if (stepIndex + 1 < session.steps.length) {
       const nextIndex = stepIndex + 1;
+      const nextDur = session.steps[nextIndex].durationSec;
       setStepIndex(nextIndex);
-      setSecondsLeft(session.steps[nextIndex].durationSec);
+      setSecondsLeft(nextDur);
+      prevSecondsRef.current = nextDur;
       setRepsLogged(0);
     } else {
       setFinished(true);
@@ -354,19 +379,35 @@ export function ActiveSessionModal({
     >
       {session ? (
         <>
-          <div className="px-5 pt-2 pb-3 border-b border-white/10 flex items-center justify-between">
-            <div>
+          <div className="px-5 pt-2 pb-3 border-b border-white/10 flex items-center justify-between gap-2">
+            <div className="min-w-0">
               <span className="font-mono text-xs text-blaze">{session.subtitle}</span>
-              <h2 className="font-headline text-2xl font-extrabold">{session.title}</h2>
+              <h2 className="font-headline text-2xl font-extrabold truncate">{session.title}</h2>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="退出训练课"
-              className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center active:opacity-70"
-            >
-              <X className="w-4 h-4" aria-hidden="true" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSoundEnabled((v) => !v)}
+                aria-label={soundEnabled ? '关闭提示音' : '开启提示音'}
+                className={`w-8 h-8 rounded-full flex items-center justify-center active:opacity-70 ${
+                  soundEnabled ? 'bg-white/15 text-white' : 'bg-white/5 text-white/45'
+                }`}
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="退出训练课"
+                className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center active:opacity-70"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {finished ? (
@@ -444,18 +485,27 @@ export function ActiveSessionModal({
                   <span className="font-mono text-2xl font-bold tabular-nums">
                     {repsLogged}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleLogRep(-1)}
+                      disabled={repsLogged <= 0}
+                      aria-label="减少 1 次"
+                      className="min-w-[34px] min-h-[34px] px-2 rounded-full bg-white/10 text-xs font-mono disabled:opacity-35 active:scale-95"
+                    >
+                      -1
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleLogRep(1)}
-                      className="px-3 py-1.5 rounded-full bg-white/15 text-xs font-mono active:scale-95"
+                      className="min-w-[40px] min-h-[34px] px-3 rounded-full bg-white/15 text-xs font-mono font-semibold active:scale-95"
                     >
                       +1
                     </button>
                     <button
                       type="button"
                       onClick={() => handleLogRep(5)}
-                      className="px-3 py-1.5 rounded-full bg-blaze text-white text-xs font-mono active:scale-95"
+                      className="min-w-[42px] min-h-[34px] px-3 rounded-full bg-blaze text-white text-xs font-mono font-semibold active:scale-95"
                     >
                       +5
                     </button>
@@ -745,12 +795,14 @@ async function extractVideoFramesInRange(
 
 interface SwingRecorderModalProps {
   open: boolean;
+  playerAgeGroup?: string;
   onClose: () => void;
   onSaveRecording: (session: RecordedSession) => void;
 }
 
 export function SwingRecorderModal({
   open,
+  playerAgeGroup,
   onClose,
   onSaveRecording,
 }: SwingRecorderModalProps) {
@@ -761,6 +813,8 @@ export function SwingRecorderModal({
 
   const [captureType, setCaptureType] = useState<'swing' | 'pitch'>('swing');
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const [selfTimerSec, setSelfTimerSec] = useState<0 | 3 | 5>(0);
+  const [countdownLeft, setCountdownLeft] = useState(0);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -791,6 +845,7 @@ export function SwingRecorderModal({
       revokeUploadedUrl();
       setCameraReady(false);
       setCameraError(false);
+      setCountdownLeft(0);
       setRecording(false);
       setRepProgress(0);
       setCapturedFrames([]);
@@ -938,15 +993,18 @@ export function SwingRecorderModal({
       }
 
       const now = new Date();
-      const timeStr = `今天 ${String(now.getHours()).padStart(2, '0')}:${String(
+      const timeStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(
         now.getMinutes(),
       ).padStart(2, '0')}`;
 
       const newSession: RecordedSession = {
-        id: `ai-rec-${Date.now()}`,
+        id: `ai-rec-${now.getTime()}`,
         type: captureType,
         title: payload.title,
         timestamp: timeStr,
+        createdAtMs: now.getTime(),
+        dateKey: toLocalDateKey(now),
+        ageGroup: playerAgeGroup,
         score: payload.score ?? 84,
         speedMph: payload.speedMph,
         aiPowered: true,
@@ -963,6 +1021,23 @@ export function SwingRecorderModal({
       setAnalyzing(false);
     }
   };
+
+  // Optional 3s/5s self-timer countdown for solo kid practice
+  useEffect(() => {
+    if (countdownLeft <= 0) return;
+    playKidSound('tick');
+    const id = window.setTimeout(() => {
+      if (countdownLeft <= 1) {
+        setCountdownLeft(0);
+        playKidSound('timer');
+        setRepProgress(0);
+        setRecording(true);
+      } else {
+        setCountdownLeft((n) => n - 1);
+      }
+    }, 1000);
+    return () => window.clearTimeout(id);
+  }, [countdownLeft]);
 
   useEffect(() => {
     if (!recording) return;
@@ -1230,7 +1305,16 @@ export function SwingRecorderModal({
             </span>
           </div>
 
-          {cameraReady && !cameraError && !hasReadyMedia && !recording && !extractingMedia ? (
+          {countdownLeft > 0 ? (
+            <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center gap-1">
+              <span className="font-mono text-5xl font-extrabold text-blaze tabular-nums">
+                {countdownLeft}
+              </span>
+              <span className="text-xs text-white/90">请迅速站好侧面挥棒 / 投球位置！</span>
+            </div>
+          ) : null}
+
+          {cameraReady && !cameraError && !hasReadyMedia && !recording && countdownLeft === 0 && !extractingMedia ? (
             <button
               type="button"
               onClick={() =>
@@ -1394,35 +1478,76 @@ export function SwingRecorderModal({
               </span>
             </button>
           ) : cameraReady && !cameraError ? (
-            <button
-              type="button"
-              disabled={recording || analyzing || extractingMedia}
-              onClick={() => {
-                setErrorMsg(null);
-                setRepProgress(0);
-                setRecording(true);
-              }}
-              className="w-full min-h-[46px] py-3 rounded-full bg-light-secondary-container text-light-on-secondary-container text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-65 active:scale-95 transition-transform"
-            >
-              {analyzing ? (
-                <>
-                  <Sparkles className="w-4 h-4" aria-hidden="true" />
-                  <span>AI 教练正在逐帧分析动作...</span>
-                </>
-              ) : recording ? (
-                <>
-                  <Video className="w-4 h-4" aria-hidden="true" />
-                  <span className="font-mono tabular-nums">
-                    正在抓拍第 {Math.min(repProgress + 1, 3)} / 3 帧...
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Video className="w-4 h-4" aria-hidden="true" />
-                  <span>实时拍摄 3 帧并 AI 分析</span>
-                </>
-              )}
-            </button>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="inline-flex items-center gap-1 text-[11px] text-white/75">
+                  <Timer className="w-3.5 h-3.5 text-blaze" aria-hidden="true" />
+                  <span>单人自拍延迟开拍</span>
+                </span>
+                <div className="inline-flex p-0.5 rounded-full bg-white/10 gap-0.5">
+                  {([0, 3, 5] as const).map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={recording || countdownLeft > 0}
+                      onClick={() => setSelfTimerSec(sec)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-mono tabular-nums transition-colors ${
+                        selfTimerSec === sec
+                          ? 'bg-blaze text-white font-semibold'
+                          : 'text-white/70'
+                      }`}
+                    >
+                      {sec === 0 ? '立即' : `${sec}秒`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={recording || countdownLeft > 0 || analyzing || extractingMedia}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setRepProgress(0);
+                  if (selfTimerSec > 0) {
+                    setCountdownLeft(selfTimerSec);
+                  } else {
+                    setRecording(true);
+                  }
+                }}
+                className="w-full min-h-[46px] py-3 rounded-full bg-light-secondary-container text-light-on-secondary-container text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-65 active:scale-95 transition-transform"
+              >
+                {analyzing ? (
+                  <>
+                    <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    <span>AI 教练正在逐帧分析动作...</span>
+                  </>
+                ) : countdownLeft > 0 ? (
+                  <>
+                    <Timer className="w-4 h-4" aria-hidden="true" />
+                    <span className="font-mono tabular-nums">
+                      {countdownLeft} 秒后自动开始抓拍...
+                    </span>
+                  </>
+                ) : recording ? (
+                  <>
+                    <Video className="w-4 h-4" aria-hidden="true" />
+                    <span className="font-mono tabular-nums">
+                      正在抓拍第 {Math.min(repProgress + 1, 3)} / 3 帧...
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Video className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {selfTimerSec > 0
+                        ? `倒计时 ${selfTimerSec} 秒后抓拍 3 帧`
+                        : '实时拍摄 3 帧并 AI 分析'}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           ) : null}
 
           <button
@@ -1453,6 +1578,8 @@ interface ProBreakdownModalProps {
   allBreakdowns: ProBreakdown[];
   onSelectBreakdown: (item: ProBreakdown) => void;
   compareMode?: boolean;
+  playerName?: string;
+  latestSpeedMph?: number;
   onClose: () => void;
   onJumpToPlanner?: (view: AppView, drillId?: string) => void;
 }
@@ -1462,6 +1589,8 @@ export function ProBreakdownModal({
   allBreakdowns,
   onSelectBreakdown,
   compareMode = false,
+  playerName = '球员',
+  latestSpeedMph,
   onClose,
   onJumpToPlanner,
 }: ProBreakdownModalProps) {
@@ -1484,7 +1613,7 @@ export function ProBreakdownModal({
           <div className="px-5 pt-2 pb-3 border-b border-light-outline-variant/60 flex items-center justify-between gap-2">
             <div className="min-w-0">
               <span className="font-mono text-xs text-light-secondary">
-                {compareMode ? 'Leo vs 职业球星对比' : breakdown.team}
+                {compareMode ? `${playerName} vs 职业球星对比` : breakdown.team}
               </span>
               <h2 className="font-headline text-2xl font-extrabold text-light-on-surface truncate">
                 {breakdown.title}
@@ -1525,6 +1654,8 @@ export function ProBreakdownModal({
             <ProMechanicsPlayer
               breakdown={breakdown}
               compareMode={compareMode}
+              playerName={playerName}
+              latestSpeedMph={latestSpeedMph}
               activePhaseIndex={phaseIdx}
               onPhaseChange={setPhaseIdx}
             />
@@ -1598,10 +1729,15 @@ export function SessionDetailModal({
         <>
           <div className="px-5 pt-2 pb-3 border-b border-light-outline-variant/60 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
-                  {session.timestamp} · 综合评分 {session.score}
+                  {formatSessionTimestamp(session)} · 综合评分 {session.score}
                 </span>
+                {session.ageGroup ? (
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-[10px] font-semibold">
+                    {session.ageGroup}
+                  </span>
+                ) : null}
                 {session.isMilestone ? (
                   <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-[#FEF7E6] text-[#B45309] text-[10px] font-bold">
                     <Flag className="w-3 h-3" aria-hidden="true" />

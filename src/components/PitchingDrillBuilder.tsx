@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -14,18 +14,20 @@ import {
 import type { PitchLogEntry, PitchingDrill } from '../types';
 import {
   ASSETS,
-  PITCHING_CAP_OPTIONS,
   PITCHING_DRILLS,
   PITCHING_FOCUS_OPTIONS,
 } from '../data/trainingData';
 import {
   computePitchSmartStatus,
-  getRequiredRestDaysU10,
+  getRequiredRestDaysForAge,
+  resolveAgePitchSmartSpec,
   toLocalDateKey,
 } from '../utils/pitchSmart';
 import { ResilientImage } from './ResilientImage';
 
 interface PitchingDrillBuilderProps {
+  playerAgeGroup: string;
+  playerAge: number;
   selectedDrillIds: string[];
   onChangeSelectedDrills: (ids: string[]) => void;
   pitchLogs: PitchLogEntry[];
@@ -62,6 +64,8 @@ function PitchIcon({ icon, selected }: { icon: PitchingDrill['icon']; selected: 
 }
 
 export function PitchingDrillBuilder({
+  playerAgeGroup,
+  playerAge,
   selectedDrillIds,
   onChangeSelectedDrills,
   pitchLogs,
@@ -69,14 +73,28 @@ export function PitchingDrillBuilder({
   onBack,
   onStartPitchingSession,
 }: PitchingDrillBuilderProps) {
+  const ageSpec = resolveAgePitchSmartSpec(playerAgeGroup || playerAge);
+  const defaultCap = ageSpec.capOptions[1] ?? ageSpec.capOptions[0] ?? 35;
+
   const [focus, setFocus] = useState<string>(PITCHING_FOCUS_OPTIONS[0]);
-  const [pitchCap, setPitchCap] = useState<number>(35);
+  const [pitchCap, setPitchCap] = useState<number>(defaultCap);
   const [logOpen, setLogOpen] = useState(false);
-  const [logPitchesCount, setLogPitchesCount] = useState(30);
+  const [logPitchesCount, setLogPitchesCount] = useState(Math.min(30, ageSpec.dailyMax));
   const [logContext, setLogContext] = useState<'bullpen' | 'game'>('game');
   const [logArmFeel, setLogArmFeel] = useState<'great' | 'normal' | 'tired'>('great');
 
-  const pitchStatus = computePitchSmartStatus(pitchLogs);
+  useEffect(() => {
+    if (!ageSpec.capOptions.includes(pitchCap)) {
+      setPitchCap(ageSpec.capOptions[1] ?? ageSpec.capOptions[0] ?? 35);
+    }
+    setLogPitchesCount((prev) => Math.min(prev, ageSpec.dailyMax));
+  }, [ageSpec.ageGroup, ageSpec.capOptions, ageSpec.dailyMax, pitchCap]);
+
+  const pitchStatus = computePitchSmartStatus(
+    pitchLogs,
+    toLocalDateKey(),
+    playerAgeGroup || playerAge,
+  );
 
   const selectedDrills = PITCHING_DRILLS.filter((d) => selectedDrillIds.includes(d.id));
   const totalMinutes = selectedDrills.reduce((sum, d) => sum + d.durationMin, 0);
@@ -93,7 +111,7 @@ export function PitchingDrillBuilder({
 
   const handleReset = () => {
     setFocus(PITCHING_FOCUS_OPTIONS[0]);
-    setPitchCap(35);
+    setPitchCap(defaultCap);
     onChangeSelectedDrills(
       PITCHING_DRILLS.filter((d) => d.defaultSelected).map((d) => d.id),
     );
@@ -146,17 +164,17 @@ export function PitchingDrillBuilder({
               <div className="absolute inset-0 bg-gradient-to-t from-light-primary-container via-light-primary-container/65 to-transparent" />
               <div className="absolute bottom-3.5 left-4 right-4 flex flex-col items-start gap-1">
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-secondary text-light-on-secondary font-mono text-xs tabular-nums">
-                  10 岁安全球数上限
+                  {ageSpec.ageRangeLabel} · 每日上限 {ageSpec.dailyMax} 球
                 </span>
                 <p className="text-sm text-light-on-primary text-balance">
-                  科学控制投球数量，打造专属护臂投球计划。
+                  {ageSpec.offspeedAdvice}
                 </p>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Pitch Smart U10 Mandatory Rest Countdown Card */}
+        {/* Pitch Smart Age-Adaptive Mandatory Rest Countdown Card */}
         <section aria-label="Pitch Smart 护臂休息倒计时" className="flex flex-col gap-2">
           <div
             className={`rounded-2xl border p-3.5 flex flex-col gap-2 ${
@@ -176,8 +194,8 @@ export function PitchingDrillBuilder({
             </div>
             <p className="text-xs leading-relaxed opacity-90">{pitchStatus.statusDetail}</p>
             <div className="pt-1 flex items-center justify-between gap-2">
-              <span className="font-mono text-[11px] opacity-80">
-                U10：21-35球休1天 · 36-50球休2天 · 51-65球休3天
+              <span className="font-mono text-[11px] opacity-80 leading-snug">
+                {ageSpec.restSummary}
               </span>
               <button
                 type="button"
@@ -196,7 +214,7 @@ export function PitchingDrillBuilder({
                   记录今日比赛 / 牛棚投球数
                 </span>
                 <span className="font-mono text-xs text-light-secondary tabular-nums">
-                  需休 {getRequiredRestDaysU10(logPitchesCount)} 天
+                  需休 {getRequiredRestDaysForAge(logPitchesCount, ageSpec.ageGroup)} 天
                 </span>
               </div>
 
@@ -232,7 +250,9 @@ export function PitchingDrillBuilder({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setLogPitchesCount((n) => Math.min(75, n + 5))}
+                    onClick={() =>
+                      setLogPitchesCount((n) => Math.min(ageSpec.dailyMax, n + 5))
+                    }
                     className="w-8 h-8 rounded-full bg-light-surface-container text-sm font-mono"
                   >
                     +5
@@ -269,12 +289,13 @@ export function PitchingDrillBuilder({
                     pitches: logPitchesCount,
                     context: logContext,
                     armFeel: logArmFeel,
+                    ageGroup: ageSpec.ageGroup,
                   });
                   setLogOpen(false);
                 }}
                 className="w-full min-h-[42px] rounded-full bg-light-primary text-light-on-primary text-xs font-medium active:scale-95 transition-transform"
               >
-                保存球数并计算护臂休息期
+                保存球数并计算 {ageSpec.ageGroup} 护臂休息期
               </button>
             </div>
           ) : null}
@@ -315,11 +336,11 @@ export function PitchingDrillBuilder({
               2. 投球上限
             </h2>
             <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
-              每日最多 50 球
+              {ageSpec.ageGroup} 每日最多 {ageSpec.dailyMax} 球
             </span>
           </div>
           <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="投球上限">
-            {PITCHING_CAP_OPTIONS.map((cap) => {
+            {ageSpec.capOptions.map((cap) => {
               const selected = pitchCap === cap;
               return (
                 <button

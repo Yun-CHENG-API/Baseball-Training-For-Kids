@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowRight,
   Award,
   Check,
   CheckCircle2,
@@ -10,6 +9,7 @@ import {
   Footprints,
   Loader2,
   RefreshCw,
+  Shuffle,
   Sparkles,
   Target,
   XCircle,
@@ -37,6 +37,80 @@ interface RulesQuizProps {
 const DIFFICULTY_ORDER: RuleDifficulty[] = ['beginner', 'intermediate', 'pro'];
 
 const CATALOG_BY_ID = new Map(RULE_LIBRARY_CATALOG.map((r) => [r.id, r]));
+
+const AI_QUIZZES_STORAGE_KEY = 'diamond_club_ai_quizzes_v1';
+const LAST_QUIZ_ID_KEY = 'diamond_club_last_quiz_id_v1';
+
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function shuffleQuizOptions(quiz: RuleQuizItem): RuleQuizItem {
+  const letters = ['A', 'B', 'C', 'D'];
+  const shuffled = shuffleArray(quiz.options).map((opt, idx) => {
+    const letter = letters[idx] ?? String(idx + 1);
+    const bareText = opt.label.replace(/^[A-D][.、)\s]+/i, '').trim();
+    return {
+      ...opt,
+      id: letter,
+      label: `${letter}. ${bareText}`,
+    };
+  });
+  return {
+    ...quiz,
+    options: shuffled,
+  };
+}
+
+function loadStoredAiQuizzes(): RuleQuizItem[] {
+  try {
+    const raw = window.localStorage.getItem(AI_QUIZZES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as RuleQuizItem[]).slice(-36) : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildShuffledQuizBank(extraQuizzes: RuleQuizItem[]): RuleQuizItem[] {
+  let lastShownId = '';
+  try {
+    lastShownId = window.localStorage.getItem(LAST_QUIZ_ID_KEY) ?? '';
+  } catch {
+    // ignore storage errors
+  }
+
+  const dedupedMap = new Map<string, RuleQuizItem>();
+  for (const q of [...RULE_QUIZ_BANK, ...extraQuizzes]) {
+    dedupedMap.set(q.id, q);
+  }
+  const all = Array.from(dedupedMap.values());
+
+  const result: RuleQuizItem[] = [];
+  for (const level of DIFFICULTY_ORDER) {
+    const levelItems = shuffleArray(
+      all.filter((q) => q.difficulty === level),
+    ).map(shuffleQuizOptions);
+
+    // Guarantee the first card after a page refresh is never the exact same question as last time
+    if (levelItems.length > 1 && levelItems[0].id === lastShownId) {
+      const swapIdx = 1 + Math.floor(Math.random() * (levelItems.length - 1));
+      const tmp = levelItems[0];
+      levelItems[0] = levelItems[swapIdx];
+      levelItems[swapIdx] = tmp;
+    }
+    result.push(...levelItems);
+  }
+  return result;
+}
 
 function RuleIcon({
   icon,
@@ -76,7 +150,12 @@ export function RulesQuiz({
   totalMasteredLifetime,
 }: RulesQuizProps) {
   const [difficulty, setDifficulty] = useState<RuleDifficulty>('beginner');
-  const [quizBank, setQuizBank] = useState<RuleQuizItem[]>(RULE_QUIZ_BANK);
+  const [aiQuizzes, setAiQuizzes] = useState<RuleQuizItem[]>(() =>
+    loadStoredAiQuizzes(),
+  );
+  const [quizBank, setQuizBank] = useState<RuleQuizItem[]>(() =>
+    buildShuffledQuizBank(loadStoredAiQuizzes()),
+  );
   const [quizIndexByLevel, setQuizIndexByLevel] = useState<
     Record<RuleDifficulty, number>
   >({
@@ -111,6 +190,26 @@ export function RulesQuiz({
       ? quizIndexByLevel[difficulty] % quizzesForLevel.length
       : 0;
   const currentQuiz = quizzesForLevel[currentQuizIndex] ?? quizBank[0];
+
+  useEffect(() => {
+    if (!currentQuiz) return;
+    try {
+      window.localStorage.setItem(LAST_QUIZ_ID_KEY, currentQuiz.id);
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentQuiz]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        AI_QUIZZES_STORAGE_KEY,
+        JSON.stringify(aiQuizzes.slice(-36)),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [aiQuizzes]);
 
   const selectedOption = currentQuiz?.options.find(
     (o) => o.id === selectedOptionId,
@@ -158,9 +257,62 @@ export function RulesQuiz({
     setSelectedOptionId(null);
     setShowDiagramEarly(false);
     setQuizStatusMsg(null);
+
+    const nextIdx = quizIndexByLevel[difficulty] + 1;
+    if (nextIdx >= quizzesForLevel.length) {
+      // Finished the current shuffled round: reshuffle this difficulty with fresh option order!
+      const lastId = currentQuiz?.id;
+      setQuizBank((prev) => {
+        const others = prev.filter((q) => q.difficulty !== difficulty);
+        const reshuffled = shuffleArray(
+          prev.filter((q) => q.difficulty === difficulty),
+        ).map(shuffleQuizOptions);
+        if (reshuffled.length > 1 && reshuffled[0].id === lastId) {
+          const tmp = reshuffled[0];
+          reshuffled[0] = reshuffled[1];
+          reshuffled[1] = tmp;
+        }
+        return [...others, ...reshuffled];
+      });
+      setQuizIndexByLevel((prev) => ({
+        ...prev,
+        [difficulty]: 0,
+      }));
+      setQuizStatusMsg('本轮题目已完成，已为你随机洗牌并打乱选项顺序！');
+      return;
+    }
+
     setQuizIndexByLevel((prev) => ({
       ...prev,
-      [difficulty]: (prev[difficulty] + 1) % quizzesForLevel.length,
+      [difficulty]: nextIdx,
+    }));
+  };
+
+  const handleRandomJumpQuiz = () => {
+    if (quizzesForLevel.length <= 1) return;
+    setSelectedOptionId(null);
+    setShowDiagramEarly(false);
+    setQuizStatusMsg(null);
+
+    const solvedSet = new Set(solvedQuizIds);
+    const candidates = quizzesForLevel
+      .map((q, idx) => ({ q, idx }))
+      .filter(({ idx }) => idx !== currentQuizIndex);
+
+    // Prioritize unsolved questions first for fresher random picks
+    const unsolvedCandidates = candidates.filter(
+      ({ q }) => !solvedSet.has(q.id),
+    );
+    const pool = unsolvedCandidates.length > 0 ? unsolvedCandidates : candidates;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+
+    // Also reshuffle option order of the picked question so kids don't memorize A/B/C
+    setQuizBank((prev) =>
+      prev.map((q) => (q.id === picked.q.id ? shuffleQuizOptions(q) : q)),
+    );
+    setQuizIndexByLevel((prev) => ({
+      ...prev,
+      [difficulty]: picked.idx,
     }));
   };
 
@@ -192,8 +344,10 @@ export function RulesQuiz({
         throw new Error(data.error || 'AI 出题暂时不可用，请先复习当前题库。');
       }
 
+      const freshShuffled = data.quizzes.map(shuffleQuizOptions);
       const prevCount = quizzesForLevel.length;
-      setQuizBank((prev) => [...prev, ...data.quizzes!]);
+      setAiQuizzes((prev) => [...prev, ...freshShuffled].slice(-36));
+      setQuizBank((prev) => [...prev, ...freshShuffled]);
       setQuizIndexByLevel((prev) => ({
         ...prev,
         [difficulty]: prevCount,
@@ -201,7 +355,7 @@ export function RulesQuiz({
       setSelectedOptionId(null);
       setShowDiagramEarly(false);
       setQuizStatusMsg(
-        `已为「${DIFFICULTY_META[difficulty].label}」难度新增 ${data.quizzes.length} 道带矢量图解的新题！`,
+        `已为「${DIFFICULTY_META[difficulty].label}」难度新增并保存 ${freshShuffled.length} 道带矢量图解的新题！`,
       );
     } catch (err) {
       setQuizStatusMsg(
@@ -437,7 +591,7 @@ export function RulesQuiz({
               })}
             </div>
 
-            {/* Pre-answer optional diagram peek for young kids */}
+            {/* Pre-answer optional diagram peek & random switch */}
             {!selectedOption ? (
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <button
@@ -452,11 +606,11 @@ export function RulesQuiz({
                 </button>
                 <button
                   type="button"
-                  onClick={handleNextQuiz}
-                  className="inline-flex items-center gap-1 text-xs text-white/75 hover:text-white transition-colors"
+                  onClick={handleRandomJumpQuiz}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 text-xs text-white/90 hover:bg-white/15 active:scale-95 transition-all"
                 >
-                  <span>换一题</span>
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>随机换一题</span>
                 </button>
               </div>
             ) : null}

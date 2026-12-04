@@ -7,6 +7,8 @@ import { ResilientImage } from './ResilientImage';
 interface ProMechanicsPlayerProps {
   breakdown: ProBreakdown;
   compareMode?: boolean;
+  playerName?: string;
+  latestSpeedMph?: number;
   activePhaseIndex: number;
   onPhaseChange: (index: number) => void;
 }
@@ -14,6 +16,8 @@ interface ProMechanicsPlayerProps {
 export function ProMechanicsPlayer({
   breakdown,
   compareMode = false,
+  playerName = '球员',
+  latestSpeedMph,
   activePhaseIndex,
   onPhaseChange,
 }: ProMechanicsPlayerProps) {
@@ -76,7 +80,8 @@ export function ProMechanicsPlayer({
         <div className="rounded-2xl bg-light-primary-container text-light-on-primary p-3 flex flex-col gap-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-xs text-white/85">
-              Leo 挥棒对比视频 · 54 MPH
+              {playerName} 挥棒对比视频
+              {latestSpeedMph ? ` · ${latestSpeedMph} MPH` : ''}
             </span>
             <input
               ref={fileInputRef}
@@ -107,8 +112,8 @@ export function ProMechanicsPlayer({
             <div className="relative w-full h-28 rounded-xl overflow-hidden bg-black/50">
               <ResilientImage
                 src={ASSETS.heroTraining}
-                alt="Leo 最近挥棒画面"
-                fallbackTitle="Leo 最近挥棒"
+                alt={`${playerName} 最近挥棒画面`}
+                fallbackTitle={`${playerName} 最近挥棒`}
                 className="w-full h-full object-cover opacity-85"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />

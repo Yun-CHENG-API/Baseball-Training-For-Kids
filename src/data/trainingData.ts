@@ -7,6 +7,7 @@ import type {
   PitchingDrill,
   ProBreakdown,
   RecordedSession,
+  StatSnapshot,
   TrainingCheckIn,
 } from '../types';
 import { addDaysToDateKey, toLocalDateKey } from '../utils/pitchSmart';
@@ -32,13 +33,42 @@ export function buildInitialPitchLogs(): PitchLogEntry[] {
 export function buildInitialCheckIns(): TrainingCheckIn[] {
   const today = toLocalDateKey();
   return [
-    { dateKey: addDaysToDateKey(today, -6), minutes: 18, drillsCompleted: 3, swings: 45, pitches: 0 },
-    { dateKey: addDaysToDateKey(today, -5), minutes: 22, drillsCompleted: 4, swings: 55, pitches: 20 },
-    { dateKey: addDaysToDateKey(today, -4), minutes: 16, drillsCompleted: 3, swings: 40, pitches: 0 },
-    { dateKey: addDaysToDateKey(today, -3), minutes: 20, drillsCompleted: 4, swings: 50, pitches: 0 },
-    { dateKey: addDaysToDateKey(today, -2), minutes: 24, drillsCompleted: 4, swings: 35, pitches: 32 },
-    { dateKey: addDaysToDateKey(today, -1), minutes: 19, drillsCompleted: 3, swings: 45, pitches: 0 },
-    { dateKey: today, minutes: 12, drillsCompleted: 1, swings: 25, pitches: 0 },
+    { dateKey: addDaysToDateKey(today, -6), minutes: 18, drillsCompleted: 3, swings: 45, pitches: 0, ageGroup: 'U10' },
+    { dateKey: addDaysToDateKey(today, -5), minutes: 22, drillsCompleted: 4, swings: 55, pitches: 20, ageGroup: 'U10' },
+    { dateKey: addDaysToDateKey(today, -4), minutes: 16, drillsCompleted: 3, swings: 40, pitches: 0, ageGroup: 'U10' },
+    { dateKey: addDaysToDateKey(today, -3), minutes: 20, drillsCompleted: 4, swings: 50, pitches: 0, ageGroup: 'U10' },
+    { dateKey: addDaysToDateKey(today, -2), minutes: 24, drillsCompleted: 4, swings: 35, pitches: 32, ageGroup: 'U10' },
+    { dateKey: addDaysToDateKey(today, -1), minutes: 19, drillsCompleted: 3, swings: 45, pitches: 0, ageGroup: 'U10' },
+    { dateKey: today, minutes: 12, drillsCompleted: 1, swings: 25, pitches: 0, ageGroup: 'U10' },
+  ];
+}
+
+export function buildInitialStatSnapshots(): StatSnapshot[] {
+  const today = toLocalDateKey();
+  const prevDate = addDaysToDateKey(today, -60);
+  return [
+    {
+      id: 'snap-initial-baseline',
+      dateKey: prevDate,
+      createdAtMs: Date.now() - 60 * 24 * 60 * 60 * 1000,
+      label: '入队初始建档 · U10',
+      ageGroup: 'U10',
+      age: 9,
+      heightCm: 136,
+      batSpec: '28寸 / -10',
+      ovr: 74,
+      stats: {
+        contact: 73,
+        power: 68,
+        control: 70,
+        fielding: 75,
+        speed: 77,
+        stamina: 72,
+      },
+      bestSwingSpeedMph: 49,
+      monthlyMinutes: 180,
+      note: '开始系统记录 U10 训练，目标本赛季稳固转髋和控球节奏。',
+    },
   ];
 }
 
@@ -557,8 +587,12 @@ export const INITIAL_RECORDED_SESSIONS: RecordedSession[] = [
     type: 'swing',
     title: '侧面挥棒 · 第 3 组',
     timestamp: '今天 16:10',
+    createdAtMs: Date.now() - 2 * 60 * 60 * 1000,
+    dateKey: toLocalDateKey(),
+    ageGroup: 'U10',
     score: 84,
     speedMph: 54,
+    isMilestone: true,
     notes: '转髋启动干脆，需注意前脚落地时保持前肩关紧 0.2 秒。',
     phases: [
       { label: '蓄力 Load', leoMetric: '重心 68% 后脚', proMetric: '72% 后脚', feedback: '重心分布非常稳固' },
@@ -572,6 +606,9 @@ export const INITIAL_RECORDED_SESSIONS: RecordedSession[] = [
     type: 'pitch',
     title: '牛棚四缝线投球',
     timestamp: '昨天 17:25',
+    createdAtMs: Date.now() - 26 * 60 * 60 * 1000,
+    dateKey: addDaysToDateKey(toLocalDateKey(), -1),
+    ageGroup: 'U10',
     score: 88,
     speedMph: 48,
     notes: '高抬腿定格稳定，外角低球控球率达 75%。',
@@ -588,8 +625,9 @@ export const INITIAL_RECORDED_SESSIONS: RecordedSession[] = [
 export const PRO_BREAKDOWNS: ProBreakdown[] = [
   {
     id: 'ohtani-load-stride',
+    starId: 'lad-shohei-ohtani',
     player: '大谷翔平',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'LAD #17 · Antonelli Baseball',
     category: 'hitting',
     title: '大谷翔平：蓄力与跨步节奏',
     subtitle: '看看他是如何把重心留在后脚，再瞬间爆发击球的。',
@@ -608,8 +646,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'judge-power-plane',
+    starId: 'nyy-aaron-judge',
     player: '亚伦·贾奇',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'NYY #99 · Antonelli Baseball',
     category: 'hitting',
     title: '亚伦·贾奇：本垒打仰角与后腿蓄力',
     subtitle: '解析大联盟重炮如何深蹲蓄力并用微仰轨道把球轰出全垒打墙。',
@@ -627,8 +666,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'betts-inside-hands',
+    starId: 'lad-mookie-betts',
     player: '穆奇·贝茨',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'LAD #50 · Antonelli Baseball',
     category: 'hitting',
     title: '穆奇·贝茨：内角球快速出棒路径',
     subtitle: '小个子也能打出惊人长打：如何用最短路径拉打内角速球。',
@@ -646,8 +686,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'freeman-precision-swing',
+    starId: 'lad-freddie-freeman',
     player: '弗雷迪·弗里曼',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'LAD #5 · Antonelli Baseball',
     category: 'hitting',
     title: '弗雷迪·弗里曼：教科书级精准平飞球',
     subtitle: '为什么他的打击率常年顶尖？拆解极简流畅的挥棒轨迹。',
@@ -665,8 +706,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'soto-plate-discipline',
+    starId: 'nym-juan-soto',
     player: '胡安·索托',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'NYM #22 · Antonelli Baseball',
     category: 'hitting',
     title: '胡安·索托：选球视野与重心下沉',
     subtitle: '学习最强选球眼的准备姿态，两好球后如何稳住重心反推安打。',
@@ -684,8 +726,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'trout-kinetic-sequence',
+    starId: 'laa-mike-trout',
     player: '迈克·特劳特',
-    team: 'Antonelli Baseball · YouTube',
+    team: 'LAA #27 · Antonelli Baseball',
     category: 'hitting',
     title: '迈克·特劳特：爆发力与头部稳定',
     subtitle: '全能巨星的典范：下盘蹬转与全程纹丝不动的头部控制。',
@@ -703,8 +746,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'yamamoto-balance-mound',
+    starId: 'lad-yoshinobu-yamamoto',
     player: '山本由伸',
-    team: 'FoulBall · YouTube',
+    team: 'LAD #18 · FoulBall',
     category: 'pitching',
     title: '山本由伸：下盘传导与护臂投球力学',
     subtitle: '学习如何利用下盘传导力量，减轻少年投手肩肘负荷。',
@@ -722,8 +766,9 @@ export const PRO_BREAKDOWNS: ProBreakdown[] = [
   },
   {
     id: 'ohtani-pitching-mechanics',
+    starId: 'lad-shohei-ohtani',
     player: '大谷翔平（投手）',
-    team: '5 Tool Sports Science · YouTube',
+    team: 'LAD #17 · 5 Tool Sports Science',
     category: 'pitching',
     title: '大谷翔平：投球生物力学与爆发顺序',
     subtitle: '二刀流投手篇：解析高速直球背后的下盘发力链与跨步稳定。',

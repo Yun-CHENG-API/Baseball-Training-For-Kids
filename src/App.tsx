@@ -14,11 +14,13 @@ import type {
   CloudSyncStatus,
   DailyDrill,
   FormFinding,
+  MlbStarProfile,
   NotificationItem,
   PitchLogEntry,
   PlayerProfile,
   ProBreakdown,
   RecordedSession,
+  StatSnapshot,
   SyncIntervalDays,
   TrainingCheckIn,
 } from './types';
@@ -32,7 +34,9 @@ import {
   PRO_BREAKDOWNS,
   buildInitialCheckIns,
   buildInitialPitchLogs,
+  buildInitialStatSnapshots,
 } from './data/trainingData';
+import { DEFAULT_FOLLOWED_STAR_IDS } from './data/mlbStars';
 import {
   INITIAL_WAVE_RULES,
   RULE_LIBRARY_CATALOG,
@@ -45,7 +49,12 @@ import {
   signInWithGoogle,
   signOutUser,
 } from './firebase';
-import { toLocalDateKey } from './utils/pitchSmart';
+import { computeTrueStreakDays, toLocalDateKey } from './utils/pitchSmart';
+import {
+  parseLocalBackupJson,
+  triggerFileDownload,
+  type LocalArchiveBackup,
+} from './utils/growthAnalytics';
 import {
   computePlayerRatings,
   sanitizePlayerProfile,
@@ -76,7 +85,17 @@ import {
 
 const STORAGE_KEY = 'diamond_club_state_v1';
 const RULES_PROGRESS_KEY = 'diamond_club_rules_progress_v1';
+const AVATAR_STORAGE_KEY = 'diamond_club_avatar_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function loadSavedAvatar(): string | null {
+  try {
+    const raw = window.localStorage.getItem(AVATAR_STORAGE_KEY);
+    return raw && raw.startsWith('data:image/') ? raw : null;
+  } catch {
+    return null;
+  }
+}
 
 const RULE_CATALOG_MAP = new Map(RULE_LIBRARY_CATALOG.map((r) => [r.id, r]));
 
@@ -139,6 +158,10 @@ interface SavedAppState {
   formFindings?: FormFinding[];
   pitchLogs?: PitchLogEntry[];
   checkIns?: TrainingCheckIn[];
+  statSnapshots?: StatSnapshot[];
+  followedStarIds?: string[];
+  customMlbStars?: MlbStarProfile[];
+  lastActiveDateKey?: string;
   savedProIds?: string[];
   proBreakdowns?: ProBreakdown[];
   lastProSyncAt?: number;
@@ -159,6 +182,7 @@ function loadSavedState(): SavedAppState | null {
 
 export default function App() {
   const saved = loadSavedState();
+  const initialTodayKey = toLocalDateKey();
 
   const [currentView, setCurrentView] = useState<AppView>('hub');
   const [previousView, setPreviousView] = useState<AppView>('hub');
@@ -166,9 +190,17 @@ export default function App() {
   const [playerProfile, setPlayerProfile] = useState<PlayerProfile>(() =>
     sanitizePlayerProfile(saved?.playerProfile),
   );
-  const [drills, setDrills] = useState<DailyDrill[]>(
-    saved?.drills ?? INITIAL_DAILY_DRILLS,
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() =>
+    loadSavedAvatar(),
   );
+  const [drills, setDrills] = useState<DailyDrill[]>(() => {
+    const base = saved?.drills ?? INITIAL_DAILY_DRILLS;
+    // Automatically clear yesterday's daily completion ticks on a new calendar day
+    if (saved?.lastActiveDateKey && saved.lastActiveDateKey !== initialTodayKey) {
+      return base.map((d) => ({ ...d, done: false }));
+    }
+    return base;
+  });
   const [rules, setRules] = useState<BaseballRule[]>(() =>
     hydrateRuleDiagrams(
       Array.isArray(saved?.rules) && saved.rules.length > 0
@@ -200,6 +232,19 @@ export default function App() {
     Array.isArray(saved?.checkIns) && saved.checkIns.length > 0
       ? saved.checkIns
       : buildInitialCheckIns(),
+  );
+  const [statSnapshots, setStatSnapshots] = useState<StatSnapshot[]>(
+    Array.isArray(saved?.statSnapshots) && saved.statSnapshots.length > 0
+      ? saved.statSnapshots
+      : buildInitialStatSnapshots(),
+  );
+  const [followedStarIds, setFollowedStarIds] = useState<string[]>(
+    Array.isArray(saved?.followedStarIds)
+      ? saved.followedStarIds
+      : DEFAULT_FOLLOWED_STAR_IDS,
+  );
+  const [customMlbStars, setCustomMlbStars] = useState<MlbStarProfile[]>(
+    Array.isArray(saved?.customMlbStars) ? saved.customMlbStars : [],
   );
   const [savedProIds, setSavedProIds] = useState<string[]>(
     saved?.savedProIds ?? ['ohtani-load-stride'],
@@ -331,6 +376,10 @@ export default function App() {
           formFindings,
           pitchLogs,
           checkIns,
+          statSnapshots,
+          followedStarIds,
+          customMlbStars,
+          lastActiveDateKey: toLocalDateKey(),
           savedProIds,
           proBreakdowns,
           lastProSyncAt,
@@ -350,6 +399,9 @@ export default function App() {
     formFindings,
     pitchLogs,
     checkIns,
+    statSnapshots,
+    followedStarIds,
+    customMlbStars,
     savedProIds,
     proBreakdowns,
     lastProSyncAt,
@@ -357,6 +409,19 @@ export default function App() {
     syncGeneration,
     hasUnreadHighlights,
   ]);
+
+  const handleUpdateAvatar = useCallback((nextDataUrl: string | null) => {
+    setAvatarUrl(nextDataUrl);
+    try {
+      if (nextDataUrl) {
+        window.localStorage.setItem(AVATAR_STORAGE_KEY, nextDataUrl);
+      } else {
+        window.localStorage.removeItem(AVATAR_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -724,6 +789,7 @@ export default function App() {
   const recordTodayCheckIn = useCallback(
     (delta: { minutes?: number; drillsCompleted?: number; swings?: number; pitches?: number }) => {
       const todayKey = toLocalDateKey();
+      const currentAgeGroup = playerProfile.ageGroup;
       setCheckIns((prev) => {
         const idx = prev.findIndex((c) => c.dateKey === todayKey);
         if (idx >= 0) {
@@ -731,6 +797,7 @@ export default function App() {
             i === idx
               ? {
                   ...c,
+                  ageGroup: currentAgeGroup,
                   minutes: Math.max(0, c.minutes + (delta.minutes ?? 0)),
                   drillsCompleted: Math.max(
                     0,
@@ -746,6 +813,7 @@ export default function App() {
           ...prev,
           {
             dateKey: todayKey,
+            ageGroup: currentAgeGroup,
             minutes: Math.max(0, delta.minutes ?? 0),
             drillsCompleted: Math.max(0, delta.drillsCompleted ?? 0),
             swings: Math.max(0, delta.swings ?? 0),
@@ -754,12 +822,13 @@ export default function App() {
         ];
       });
     },
-    [],
+    [playerProfile.ageGroup],
   );
 
   const handleLogPitches = (entry: Omit<PitchLogEntry, 'id'>) => {
     const newEntry: PitchLogEntry = {
       ...entry,
+      ageGroup: entry.ageGroup || playerProfile.ageGroup,
       id: `pitch-log-${Date.now()}`,
     };
     setPitchLogs((prev) => [newEntry, ...prev]);
@@ -768,7 +837,7 @@ export default function App() {
       {
         id: `pitch-notif-${Date.now()}`,
         title: 'Pitch Smart 护臂记录已更新',
-        body: `已记录今日${entry.context === 'game' ? '比赛' : '牛棚'}投球 ${entry.pitches} 球，系统已自动计算 U10 护臂休息倒计时。`,
+        body: `已记录今日${entry.context === 'game' ? '比赛' : '牛棚'}投球 ${entry.pitches} 球，系统已按 ${newEntry.ageGroup} 标准计算护臂休息倒计时。`,
         time: '刚刚',
         read: false,
         targetView: 'pitching-builder',
@@ -808,7 +877,7 @@ export default function App() {
     setActiveSession({
       mode: 'daily',
       title: '今日钻石训练课',
-      subtitle: '第 07 天 · 每日训练',
+      subtitle: `${playerProfile.ageGroup} · 连续第 ${String(Math.max(1, streakDays)).padStart(2, '0')} 天`,
       steps: list.map((d) => ({
         id: d.id,
         title: d.title,
@@ -928,12 +997,70 @@ export default function App() {
     );
   };
 
+  const handleToggleFollowStar = useCallback((starId: string) => {
+    setFollowedStarIds((prev) =>
+      prev.includes(starId) ? prev.filter((id) => id !== starId) : [starId, ...prev],
+    );
+  }, []);
+
+  const handleAddCustomStar = useCallback((star: MlbStarProfile) => {
+    setCustomMlbStars((prev) => [star, ...prev.filter((s) => s.id !== star.id)]);
+    setFollowedStarIds((prev) => (prev.includes(star.id) ? prev : [star.id, ...prev]));
+  }, []);
+
+  const handleRemoveCustomStar = useCallback((starId: string) => {
+    setCustomMlbStars((prev) => prev.filter((s) => s.id !== starId));
+    setFollowedStarIds((prev) => prev.filter((id) => id !== starId));
+  }, []);
+
+  const handleFetchStarVideos = useCallback(
+    async (star: MlbStarProfile): Promise<{ count: number; error?: string }> => {
+      try {
+        const params = new URLSearchParams({
+          nameEn: star.nameEn,
+          nameCn: star.nameCn,
+          team: `${star.teamCn} · #${star.jerseyNumber}`,
+          category: star.category,
+          starId: star.id,
+        });
+        const res = await fetch(`/api/mlb-star-videos?${params.toString()}`);
+        const payload = (await res.json()) as {
+          items?: ProBreakdown[];
+          error?: string;
+        };
+        if (!res.ok || !Array.isArray(payload.items) || payload.items.length === 0) {
+          return {
+            count: 0,
+            error: payload.error || '暂时没有检索到新的 YouTube 教学视频，请稍后再试。',
+          };
+        }
+
+        const existingYt = new Set(proBreakdownsRef.current.map((b) => b.youtubeId));
+        const fresh = payload.items.filter((item) => !existingYt.has(item.youtubeId));
+        if (fresh.length > 0) {
+          setProBreakdowns((prev) => [...fresh, ...prev]);
+        }
+        return { count: fresh.length > 0 ? fresh.length : payload.items.length };
+      } catch {
+        return { count: 0, error: '网络请求失败，请检查联网状态后重试。' };
+      }
+    },
+    [],
+  );
+
   const unreadCount = notifications.filter((n) => !n.read).length;
   const isSubflow =
     currentView === 'batting-planner' || currentView === 'pitching-builder';
 
-  const streakDays = Math.max(1, checkIns.length);
-  const weeklyMinutes = checkIns.slice(-7).reduce((sum, c) => sum + c.minutes, 0);
+  const streakDays = useMemo(() => computeTrueStreakDays(checkIns), [checkIns]);
+  const weeklyMinutes = useMemo(() => {
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 6);
+    const cutoffKey = toLocalDateKey(cutoff);
+    return checkIns
+      .filter((c) => c.dateKey >= cutoffKey)
+      .reduce((sum, c) => sum + c.minutes, 0);
+  }, [checkIns]);
 
   const playerRatings = useMemo(
     () =>
@@ -949,12 +1076,123 @@ export default function App() {
     [playerProfile, drills, sessions, pitchLogs, rules, checkIns, savedProIds],
   );
 
+  const latestSession = sessions[0];
+  const latestSpeedMph = sessions.find((s) => typeof s.speedMph === 'number')?.speedMph;
+  const topFinding =
+    formFindings.find((f) => f.status === 'needs-work') ?? formFindings[0];
+
+  const handleSaveStatSnapshot = useCallback(
+    (input: { label: string; batSpec?: string; note?: string }) => {
+      const now = Date.now();
+      const statMap = new Map(playerRatings.stats.map((s) => [s.key, s.total]));
+      const snap: StatSnapshot = {
+        id: `snap-${now}`,
+        dateKey: toLocalDateKey(),
+        createdAtMs: now,
+        label: input.label,
+        ageGroup: playerProfile.ageGroup,
+        age: playerProfile.age,
+        heightCm: playerProfile.heightCm,
+        ovr: playerRatings.ovr,
+        stats: {
+          contact: statMap.get('contact') ?? playerProfile.baseStats.contact,
+          power: statMap.get('power') ?? playerProfile.baseStats.power,
+          control: statMap.get('control') ?? playerProfile.baseStats.control,
+          fielding: statMap.get('fielding') ?? playerProfile.baseStats.fielding,
+          speed: statMap.get('speed') ?? playerProfile.baseStats.speed,
+          stamina: statMap.get('stamina') ?? playerProfile.baseStats.stamina,
+        },
+        batSpec: input.batSpec,
+        note: input.note,
+      };
+      setStatSnapshots((prev) => [snap, ...prev]);
+    },
+    [playerProfile, playerRatings],
+  );
+
+  const handleExportJsonBackup = useCallback(() => {
+    const backup: LocalArchiveBackup = {
+      schemaVersion: 2,
+      exportedAt: new Date().toISOString(),
+      appName: 'Diamond Baseball Club',
+      avatarUrl,
+      playerProfile,
+      drills,
+      rules,
+      sessions,
+      formFindings,
+      pitchLogs,
+      checkIns,
+      statSnapshots,
+      followedStarIds,
+      customMlbStars,
+      savedProIds,
+      proBreakdowns,
+    };
+    triggerFileDownload(
+      JSON.stringify(backup, null, 2),
+      `${playerProfile.name}-成长档案备份-${toLocalDateKey()}.json`,
+      'application/json;charset=utf-8;',
+    );
+  }, [
+    avatarUrl,
+    playerProfile,
+    drills,
+    rules,
+    sessions,
+    formFindings,
+    pitchLogs,
+    checkIns,
+    statSnapshots,
+    followedStarIds,
+    customMlbStars,
+    savedProIds,
+    proBreakdowns,
+  ]);
+
+  const handleImportJsonBackup = useCallback(
+    (rawJson: string): { ok: boolean; message: string } => {
+      const parsed = parseLocalBackupJson(rawJson);
+      if (!parsed) {
+        return { ok: false, message: '文件格式无效，请选择本应用导出的 JSON 备份文件。' };
+      }
+      if (parsed.playerProfile) {
+        setPlayerProfile(sanitizePlayerProfile(parsed.playerProfile));
+      }
+      if (typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.startsWith('data:image/')) {
+        handleUpdateAvatar(parsed.avatarUrl);
+      }
+      if (Array.isArray(parsed.drills)) setDrills(parsed.drills);
+      if (Array.isArray(parsed.rules) && parsed.rules.length > 0) {
+        setRules(hydrateRuleDiagrams(parsed.rules));
+      }
+      if (Array.isArray(parsed.sessions)) setSessions(parsed.sessions);
+      if (Array.isArray(parsed.formFindings)) setFormFindings(parsed.formFindings);
+      if (Array.isArray(parsed.pitchLogs)) setPitchLogs(parsed.pitchLogs);
+      if (Array.isArray(parsed.checkIns)) setCheckIns(parsed.checkIns);
+      if (Array.isArray(parsed.statSnapshots)) setStatSnapshots(parsed.statSnapshots);
+      if (Array.isArray(parsed.followedStarIds)) setFollowedStarIds(parsed.followedStarIds);
+      if (Array.isArray(parsed.customMlbStars)) setCustomMlbStars(parsed.customMlbStars);
+      if (Array.isArray(parsed.savedProIds)) setSavedProIds(parsed.savedProIds);
+      if (Array.isArray(parsed.proBreakdowns) && parsed.proBreakdowns.length > 0) {
+        setProBreakdowns(parsed.proBreakdowns);
+      }
+      return {
+        ok: true,
+        message: `已成功恢复 ${parsed.checkIns?.length ?? 0} 天打卡记录、${parsed.sessions?.length ?? 0} 条视频分析与 ${parsed.statSnapshots?.length ?? 0} 份能力快照！`,
+      };
+    },
+    [handleUpdateAvatar],
+  );
+
   const overlays = (
     <>
       <PlayerProfileSheet
         open={profileSheetOpen}
         onClose={() => setProfileSheetOpen(false)}
         profile={playerProfile}
+        avatarUrl={avatarUrl}
+        onUpdateAvatar={handleUpdateAvatar}
         ratings={playerRatings}
         onUpdateProfile={(next) => setPlayerProfile(sanitizePlayerProfile(next))}
         user={authUser}
@@ -976,17 +1214,25 @@ export default function App() {
         open={calendarOpen}
         onClose={() => setCalendarOpen(false)}
         onOpenWeeklyReport={() => setWeeklyReportOpen(true)}
+        playerProfile={playerProfile}
+        ratings={playerRatings}
         checkIns={checkIns}
         streakDays={streakDays}
         pitchLogs={pitchLogs}
         rules={rules}
+        totalMasteredLifetime={totalMasteredLifetime}
         sessions={sessions}
+        statSnapshots={statSnapshots}
         savedProCount={savedProIds.length}
+        onSaveStatSnapshot={handleSaveStatSnapshot}
+        onExportJsonBackup={handleExportJsonBackup}
+        onImportJsonBackup={handleImportJsonBackup}
       />
 
       <WeeklyReportSheet
         open={weeklyReportOpen}
         onClose={() => setWeeklyReportOpen(false)}
+        playerProfile={playerProfile}
         drills={drills}
         checkIns={checkIns}
         streakDays={streakDays}
@@ -1060,6 +1306,7 @@ export default function App() {
 
       <SwingRecorderModal
         open={recorderOpen}
+        playerAgeGroup={playerProfile.ageGroup}
         onClose={() => setRecorderOpen(false)}
         onSaveRecording={(newRec) => {
           setSessions((prev) => [newRec, ...prev]);
@@ -1095,6 +1342,8 @@ export default function App() {
           }))
         }
         compareMode={activeProModal?.compare ?? false}
+        playerName={playerProfile.name}
+        latestSpeedMph={latestSpeedMph}
         onClose={() => setActiveProModal(null)}
         onJumpToPlanner={(view, drillId) => {
           if (view === 'batting-planner' || view === 'pitching-builder') {
@@ -1120,6 +1369,7 @@ export default function App() {
       onNavigate={navigate}
       playerName={playerProfile.name}
       clubName={playerProfile.clubName}
+      avatarUrl={avatarUrl}
       playerOvr={playerRatings.ovr}
       isCloudSynced={Boolean(authUser && cloudSyncStatus === 'synced')}
       streakDays={streakDays}
@@ -1141,9 +1391,14 @@ export default function App() {
         >
           {currentView === 'hub' ? (
             <DailyTrainingHub
+              playerProfile={playerProfile}
+              streakDays={streakDays}
               drills={drills}
               pitchLogs={pitchLogs}
               weeklyMinutes={weeklyMinutes}
+              latestSession={latestSession}
+              topFinding={topFinding}
+              masteredRulesCount={totalMasteredLifetime}
               onToggleDrill={handleToggleDrill}
               onToggleSelectDrill={handleToggleSelectDrill}
               onStartDailySession={handleStartDailySession}
@@ -1195,6 +1450,8 @@ export default function App() {
 
           {currentView === 'pitching-builder' ? (
             <PitchingDrillBuilder
+              playerAgeGroup={playerProfile.ageGroup}
+              playerAge={playerProfile.age}
               selectedDrillIds={selectedPitchingIds}
               onChangeSelectedDrills={setSelectedPitchingIds}
               pitchLogs={pitchLogs}
@@ -1264,6 +1521,12 @@ export default function App() {
               }
               savedIds={savedProIds}
               onToggleSaved={handleToggleSavedPro}
+              followedStarIds={followedStarIds}
+              customMlbStars={customMlbStars}
+              onToggleFollowStar={handleToggleFollowStar}
+              onAddCustomStar={handleAddCustomStar}
+              onRemoveCustomStar={handleRemoveCustomStar}
+              onFetchStarVideos={handleFetchStarVideos}
               lastSyncAt={lastProSyncAt}
               syncIntervalDays={syncIntervalDays}
               onChangeSyncInterval={(days) => {

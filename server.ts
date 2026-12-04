@@ -89,17 +89,25 @@ const HITTING_RE =
   /\b(hit|hitting|swing|bat|batter|barrel|exit velo|launch angle|stride|hip|tee|home run|homer|ohtani|judge|betts|trout|soto|freeman|acuna|harper|witt|contact|power)\b/i;
 
 const PRO_PLAYER_PATTERNS: readonly { pattern: RegExp; label: string; team: string }[] = [
+  { pattern: /\b(machado|manny machado)\b/i, label: '曼尼·马查多', team: 'SD #13' },
+  { pattern: /\b(clayton richard|richard)\b/i, label: '克莱顿·理查德', team: 'SD #3' },
+  { pattern: /\btatis\b/i, label: '小费尔南多·塔蒂斯', team: 'SD #23' },
+  { pattern: /\bdarvish\b/i, label: '达比修有', team: 'SD #11' },
+  { pattern: /\bmerrill\b/i, label: '杰克逊·梅里尔', team: 'SD #3' },
   { pattern: /\bohtani\b/i, label: '大谷翔平', team: 'LAD #17' },
   { pattern: /\bjudge\b/i, label: '亚伦·贾奇', team: 'NYY #99' },
-  { pattern: /\bbetts\b/i, label: '穆基·贝茨', team: 'LAD #50' },
+  { pattern: /\bbetts\b/i, label: '穆奇·贝茨', team: 'LAD #50' },
   { pattern: /\btrout\b/i, label: '迈克·特劳特', team: 'LAA #27' },
-  { pattern: /\bsoto\b/i, label: '胡安·索托', team: 'MLB 强打' },
+  { pattern: /\bsoto\b/i, label: '胡安·索托', team: 'NYM #22' },
   { pattern: /\bfreeman\b/i, label: '弗雷迪·弗里曼', team: 'LAD #5' },
   { pattern: /\byamamoto\b/i, label: '山本由伸', team: 'LAD #18' },
   { pattern: /\bskenes\b/i, label: '保罗·斯金斯', team: 'PIT #30' },
   { pattern: /\bharper\b/i, label: '布莱斯·哈珀', team: 'PHI #3' },
   { pattern: /\bacuna\b/i, label: '小罗纳德·阿库尼亚', team: 'ATL #13' },
   { pattern: /\bwitt\b/i, label: '小鲍比·威特', team: 'KC #7' },
+  { pattern: /\bde la cruz\b/i, label: '埃利·德拉克鲁兹', team: 'CIN #44' },
+  { pattern: /\bhenderson\b/i, label: '冈纳·亨德森', team: 'BAL #2' },
+  { pattern: /\blindor\b/i, label: '弗朗西斯科·林多尔', team: 'NYM #12' },
 ];
 
 function decodeXmlEntities(input: string): string {
@@ -387,6 +395,103 @@ async function startServer() {
     } catch {
       res.status(500).json({
         error: '同步 YouTube 视频列表失败，请稍后再试。',
+        items: [],
+      });
+    }
+  });
+
+  // Search real YouTube MLB mechanics / highlights for ANY MLB star (e.g. San Diego Padres' Clayton Richard, Manny Machado, or custom MLB player)
+  app.get('/api/mlb-star-videos', async (req: Request, res: Response) => {
+    try {
+      const rawName = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
+      const rawLabel = typeof req.query.label === 'string' ? req.query.label.trim().slice(0, 40) : rawName;
+      const rawTeam = typeof req.query.team === 'string' ? req.query.team.trim().slice(0, 32) : 'MLB';
+      const rawStarId = typeof req.query.starId === 'string' ? req.query.starId.trim().slice(0, 64) : '';
+      const rawCat = req.query.category === 'pitching' ? 'pitching' : 'hitting';
+
+      if (!rawName) {
+        res.status(400).json({ error: '请输入 MLB 球星名字。', items: [] });
+        return;
+      }
+
+      const suffix =
+        rawCat === 'pitching'
+          ? 'MLB pitching mechanics highlights'
+          : 'MLB swing mechanics breakdown highlights';
+      const searchQuery = `${rawName} ${suffix}`;
+      // Hardcoded YouTube host only (prevents SSRF)
+      const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
+
+      const response = await fetch(ytUrl, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!response.ok) {
+        throw new Error(`YouTube HTTP ${response.status}`);
+      }
+
+      const html = await response.text();
+      const syncedAt = Date.now();
+      const todayIso = new Date(syncedAt).toISOString().slice(0, 10);
+
+      // Extract videoRenderer blocks containing real 11-char videoIds & titles
+      const results: (SyncedProBreakdown & { starId?: string })[] = [];
+      const seenIds = new Set<string>();
+      const rendererRe =
+        /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"[\s\S]*?"title":\{"runs":\[\{"text":"([^"\\]*(?:\\.[^"\\]*)*)"\}\]/g;
+
+      let match: RegExpExecArray | null;
+      while ((match = rendererRe.exec(html)) !== null && results.length < 4) {
+        const videoId = match[1];
+        if (!VIDEO_ID_RE.test(videoId) || seenIds.has(videoId)) continue;
+        let rawTitle = match[2];
+        try {
+          rawTitle = JSON.parse(`"${rawTitle}"`) as string;
+        } catch {
+          // keep rawTitle
+        }
+        const cleanTitle = decodeXmlEntities(rawTitle).slice(0, 110);
+        if (!cleanTitle || EXCLUDED_TOPIC_RE.test(cleanTitle)) continue;
+        seenIds.add(videoId);
+
+        const category = classifyCategory(cleanTitle, rawCat);
+        results.push({
+          id: `yt-star-${videoId}`,
+          starId: rawStarId || undefined,
+          player: rawLabel || rawName,
+          team: rawTeam || 'MLB',
+          category,
+          title: cleanTitle,
+          subtitle: `${rawLabel || rawName} · MLB 动作拆解与比赛集锦 · YouTube`,
+          duration: 'YouTube HD',
+          youtubeId: videoId,
+          channel: 'MLB YouTube',
+          isNew: true,
+          publishedAt: todayIso,
+          source: 'youtube-sync',
+          syncedAt,
+          image: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          fallbackImage:
+            category === 'pitching'
+              ? '/src/assets/images/pitching_drill_hero_1796297423165.jpg'
+              : '/src/assets/images/pro_batter_mechanics_1796297423222.jpg',
+          phases: buildPhases(category),
+        });
+      }
+
+      res.json({
+        syncedAt,
+        items: results,
+        searchUrl: ytUrl,
+      });
+    } catch {
+      res.status(503).json({
+        error: '暂时无法连接 YouTube 搜索该球星视频，请稍后再试。',
         items: [],
       });
     }

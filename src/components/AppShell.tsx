@@ -20,6 +20,7 @@ interface AppShellProps {
   onNavigate: (view: AppView) => void;
   playerName: string;
   clubName: string;
+  avatarUrl?: string | null;
   playerOvr: number;
   isCloudSynced: boolean;
   streakDays: number;
@@ -107,6 +108,7 @@ export function AppShell({
   onNavigate,
   playerName,
   clubName,
+  avatarUrl,
   playerOvr,
   isCloudSynced,
   streakDays,
@@ -170,7 +172,8 @@ export function AppShell({
             >
               <div className="relative shrink-0">
                 <ResilientImage
-                  src={ASSETS.avatarLeo}
+                  src={avatarUrl || ASSETS.avatarLeo}
+                  fallbackSrc={ASSETS.avatarLeo}
                   alt={`${playerName} 的头像`}
                   fallbackTitle={playerName}
                   className="w-10 h-10 rounded-full object-cover border-[1.5px] border-[#1C2D4A]/25"

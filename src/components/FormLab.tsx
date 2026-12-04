@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { FormFinding, RecordedSession } from '../types';
 import { ASSETS } from '../data/trainingData';
+import { formatSessionTimestamp } from '../utils/pitchSmart';
 import { ResilientImage } from './ResilientImage';
 
 interface FormLabProps {
@@ -487,6 +488,11 @@ export function FormLab({
                         <h3 className="font-title text-[15px] text-light-on-surface truncate">
                           {session.title}
                         </h3>
+                        {session.ageGroup ? (
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-mono text-[10px] font-semibold shrink-0">
+                            {session.ageGroup}
+                          </span>
+                        ) : null}
                         {session.isMilestone ? (
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#FEF7E6] text-[#B45309] text-[10px] font-bold shrink-0">
                             里程碑
@@ -494,7 +500,7 @@ export function FormLab({
                         ) : null}
                       </div>
                       <p className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
-                        {session.timestamp} · {session.score} 分
+                        {formatSessionTimestamp(session)} · {session.score} 分
                         {session.speedMph ? ` · ${session.speedMph} MPH` : ''}
                       </p>
                       {session.notes ? (

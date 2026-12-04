@@ -12,25 +12,33 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Target,
+  TrendingUp,
   Video,
-  X,
   Zap,
 } from 'lucide-react';
 import type {
   AppView,
   DailyDrill,
   DailyDrillCategory,
+  FormFinding,
   PitchLogEntry,
+  PlayerProfile,
   ProBreakdown,
+  RecordedSession,
 } from '../types';
 import { ASSETS, DAILY_DRILL_CATALOG } from '../data/trainingData';
-import { computePitchSmartStatus } from '../utils/pitchSmart';
+import { computePitchSmartStatus, toLocalDateKey } from '../utils/pitchSmart';
 import { ResilientImage } from './ResilientImage';
 
 interface DailyTrainingHubProps {
+  playerProfile: PlayerProfile;
+  streakDays: number;
   drills: DailyDrill[];
   pitchLogs: PitchLogEntry[];
   weeklyMinutes: number;
+  latestSession?: RecordedSession;
+  topFinding?: FormFinding;
+  masteredRulesCount: number;
   onToggleDrill: (id: string) => void;
   onToggleSelectDrill: (drill: DailyDrill) => void;
   onStartDailySession: () => void;
@@ -80,9 +88,14 @@ function groupCatalogBySubGroup(items: DailyDrill[]) {
 }
 
 export function DailyTrainingHub({
+  playerProfile,
+  streakDays,
   drills,
   pitchLogs,
   weeklyMinutes,
+  latestSession,
+  topFinding,
+  masteredRulesCount,
   onToggleDrill,
   onToggleSelectDrill,
   onStartDailySession,
@@ -97,7 +110,11 @@ export function DailyTrainingHub({
 }: DailyTrainingHubProps) {
   const [openDropdown, setOpenDropdown] = useState<DailyDrillCategory | null>(null);
 
-  const pitchStatus = computePitchSmartStatus(pitchLogs);
+  const pitchStatus = computePitchSmartStatus(
+    pitchLogs,
+    toLocalDateKey(),
+    playerProfile.ageGroup || playerProfile.age,
+  );
   const completedCount = drills.filter((d) => d.done).length;
   const totalCount = drills.length;
   const totalMinutes = drills.reduce((sum, d) => sum + d.durationMin, 0);
@@ -128,7 +145,10 @@ export function DailyTrainingHub({
             <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between gap-2">
               <div className="flex flex-col items-start gap-1">
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-light-secondary text-light-on-secondary font-mono text-xs tabular-nums">
-                  第 07 天 · {totalMinutes > 0 ? `${totalMinutes} 分钟` : '待选项目'}
+                  {streakDays > 0
+                    ? `连续第 ${String(streakDays).padStart(2, '0')} 天`
+                    : `${playerProfile.ageGroup} 今日开练`}{' '}
+                  · {totalMinutes > 0 ? `${totalMinutes} 分钟` : '待选项目'}
                 </span>
                 <h2 className="font-headline text-[32px] leading-[34px] font-extrabold text-light-on-primary">
                   今日钻石训练课
@@ -448,33 +468,23 @@ export function DailyTrainingHub({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onToggleSelectDrill(drill)}
-                    aria-label={`从今日计划移出${drill.title}`}
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-light-outline hover:text-light-on-surface active:scale-90 transition-all"
-                  >
-                    <X className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleDrill(drill.id)}
-                    aria-label={
-                      drill.done
-                        ? `${drill.title}已完成，点击取消`
-                        : `标记${drill.title}已完成`
-                    }
-                    aria-pressed={drill.done}
-                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-all ${
-                      drill.done
-                        ? 'bg-light-tertiary-container text-light-on-tertiary-container'
-                        : 'border border-light-outline-variant text-light-on-surface-variant'
-                    }`}
-                  >
-                    <Check className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleDrill(drill.id)}
+                  aria-label={
+                    drill.done
+                      ? `${drill.title}已完成，点击取消`
+                      : `标记${drill.title}已完成`
+                  }
+                  aria-pressed={drill.done}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-all ${
+                    drill.done
+                      ? 'bg-light-tertiary-container text-light-on-tertiary-container'
+                      : 'border border-light-outline-variant text-light-on-surface-variant'
+                  }`}
+                >
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                </button>
               </article>
             ))}
           </div>
@@ -528,7 +538,28 @@ export function DailyTrainingHub({
                   投球技能训练生成器
                 </span>
                 <span className="text-xs text-light-on-surface-variant truncate">
-                  10 岁安全球数上限护臂计划
+                  {pitchStatus.ageSpec.ageRangeLabel} · 每日上限 {pitchStatus.ageSpec.dailyMax} 球护臂计划
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-light-outline shrink-0" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCalendar}
+            className="w-full text-left p-3.5 flex items-center justify-between gap-3 active:bg-light-surface-container-low transition-colors"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-9 h-9 rounded-xl bg-light-surface-container flex items-center justify-center text-light-primary shrink-0">
+                <TrendingUp className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="flex flex-col min-w-0">
+                <span className="font-title text-[15px] text-light-on-surface">
+                  多年成长曲线与本地备份
+                </span>
+                <span className="text-xs text-light-on-surface-variant truncate">
+                  打卡日历 · 月度趋势 · 能力快照 · JSON/CSV 导出
                 </span>
               </div>
             </div>
@@ -550,14 +581,19 @@ export function DailyTrainingHub({
                 动作诊断
               </span>
               <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
-                挥棒速度 +4 MPH
+                {latestSession
+                  ? `最新 ${latestSession.score} 分${latestSession.speedMph ? ` · ${latestSession.speedMph} MPH` : ''}`
+                  : '等待首次录制'}
               </span>
             </div>
-            <h3 className="font-title text-[15px] text-light-on-surface">
-              上次建议：前肩保持关紧再发力
+            <h3 className="font-title text-[15px] text-light-on-surface truncate">
+              {topFinding
+                ? `重点改进：${topFinding.title}`
+                : '录制 3 次挥棒，生成专属 AI 动作建议'}
             </h3>
-            <p className="text-xs text-light-on-surface-variant text-pretty">
-              录制 3 次挥棒，AI 帮你分析转髋时机与挥棒轨迹。
+            <p className="text-xs text-light-on-surface-variant text-pretty line-clamp-2">
+              {topFinding?.description ||
+                '录制或上传苹果相册训练视频，AI 帮你分析转髋时机、挥棒轨迹与护臂动作。'}
             </p>
           </div>
 
@@ -636,15 +672,15 @@ export function DailyTrainingHub({
               <BookOpen className="w-4 h-4" aria-hidden="true" />
             </span>
             <span className="font-mono text-xs text-light-on-surface-variant tabular-nums">
-              小测验
+              已掌握 {masteredRulesCount} 条
             </span>
           </div>
           <div className="flex flex-col gap-1">
             <h3 className="font-title text-[15px] text-light-on-surface">
-              内野高飞球规则
+              棒球规则随机闯关
             </h3>
             <p className="text-xs text-light-on-surface-variant text-pretty">
-              什么时候击球手自动出局？1 分钟看懂。
+              球场图解 + 随机换题，从入门到高阶实战。
             </p>
           </div>
         </button>

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Building2,
+  Camera,
   Check,
   Cloud,
   CloudOff,
@@ -10,8 +11,10 @@ import {
   LogOut,
   MapPin,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
+  Upload,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -36,6 +39,8 @@ interface PlayerProfileSheetProps {
   open: boolean;
   onClose: () => void;
   profile: PlayerProfile;
+  avatarUrl: string | null;
+  onUpdateAvatar: (dataUrl: string | null) => void;
   ratings: ComputedPlayerRatings;
   onUpdateProfile: (next: PlayerProfile) => void;
   user: User | null;
@@ -46,6 +51,38 @@ interface PlayerProfileSheetProps {
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onForceCloudSync: () => Promise<void>;
+}
+
+/**
+ * Center-crops any selected photo (including Apple Photos / iPhone camera images)
+ * into a crisp 240x240 compressed JPEG Data URL (~18 KB) safe for localStorage.
+ */
+async function compressAvatarFileToDataUrl(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('无法读取该图片格式，请换一张 JPG/PNG 照片。'));
+      el.src = objectUrl;
+    });
+
+    const size = 240;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('浏览器画布不可用');
+
+    const srcMin = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const sx = ((img.naturalWidth || img.width) - srcMin) / 2;
+    const sy = ((img.naturalHeight || img.height) - srcMin) / 2;
+    ctx.drawImage(img, sx, sy, srcMin, srcMin, 0, 0, size, size);
+
+    return canvas.toDataURL('image/jpeg', 0.84);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }
 
 const HEX_ANGLES = [-90, -30, 30, 90, 150, 210]; // Top, Top-Right, Bottom-Right, Bottom, Bottom-Left, Top-Left
@@ -78,6 +115,8 @@ export function PlayerProfileSheet({
   open,
   onClose,
   profile,
+  avatarUrl,
+  onUpdateAvatar,
   ratings,
   onUpdateProfile,
   user,
@@ -91,15 +130,50 @@ export function PlayerProfileSheet({
 }: PlayerProfileSheetProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<PlayerProfile>(profile);
+  const [jerseyInput, setJerseyInput] = useState(String(profile.jerseyNumber));
+  const [ageInput, setAgeInput] = useState(String(profile.age));
+  const [heightInput, setHeightInput] = useState(String(profile.heightCm));
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [inputValues, setInputValues] = useState<
     Partial<Record<PlayerStatKey, string>>
   >({});
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const effectiveAvatarSrc = avatarUrl || ASSETS.avatarLeo;
+
+  const handleAvatarSelected = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(null);
+    setUploadingAvatar(true);
+    try {
+      const dataUrl = await compressAvatarFileToDataUrl(file);
+      onUpdateAvatar(dataUrl);
+      setSavedNotice('新头像已自动裁剪保存！');
+    } catch (err) {
+      setAvatarError(
+        err instanceof Error ? err.message : '图片处理失败，请换一张照片试试。',
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const syncDraftFromProfile = (src: PlayerProfile) => {
+    setDraft(src);
+    setJerseyInput(String(src.jerseyNumber));
+    setAgeInput(String(src.age));
+    setHeightInput(String(src.heightCm));
+  };
+
   useEffect(() => {
     if (!editing) {
-      setDraft(profile);
+      syncDraftFromProfile(profile);
     }
   }, [profile, editing]);
 
@@ -107,8 +181,16 @@ export function PlayerProfileSheet({
     if (!open) {
       setEditing(false);
       setInputValues({});
+      setSavedNotice(null);
+      setAvatarError(null);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!savedNotice) return;
+    const timer = window.setTimeout(() => setSavedNotice(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [savedNotice]);
 
   if (!open) return null;
 
@@ -137,19 +219,62 @@ export function PlayerProfileSheet({
     })
     .join(' ');
 
-  const handleSaveEdit = () => {
-    const cleanedName = draft.name.trim().slice(0, 40) || 'Leo';
-    onUpdateProfile({
+  const buildCleanedDraft = (): PlayerProfile => {
+    const cleanedName = draft.name.trim().slice(0, 40) || profile.name || 'Leo';
+    const parsedJersey = Number(jerseyInput);
+    const parsedAge = Number(ageInput);
+    const parsedHeight = Number(heightInput);
+
+    return {
       ...draft,
       name: cleanedName,
-      jerseyNumber: Math.max(0, Math.min(99, Math.round(draft.jerseyNumber))),
+      jerseyNumber: Math.max(
+        0,
+        Math.min(
+          99,
+          Math.round(
+            Number.isFinite(parsedJersey) && jerseyInput.trim() !== ''
+              ? parsedJersey
+              : draft.jerseyNumber,
+          ),
+        ),
+      ),
       gender: draft.gender.trim().slice(0, 16) || '男',
-      age: Math.max(4, Math.min(99, Math.round(draft.age || 9))),
-      heightCm: Math.max(80, Math.min(230, Math.round(draft.heightCm || 138))),
+      age: Math.max(
+        4,
+        Math.min(
+          99,
+          Math.round(
+            Number.isFinite(parsedAge) && ageInput.trim() !== ''
+              ? parsedAge
+              : draft.age || 9,
+          ),
+        ),
+      ),
+      heightCm: Math.max(
+        80,
+        Math.min(
+          230,
+          Math.round(
+            Number.isFinite(parsedHeight) && heightInput.trim() !== ''
+              ? parsedHeight
+              : draft.heightCm || 138,
+          ),
+        ),
+      ),
       location: draft.location.trim().slice(0, 40),
       clubName: draft.clubName.trim().slice(0, 48),
-    });
+    };
+  };
+
+  const handleSaveEdit = () => {
+    const cleaned = buildCleanedDraft();
+    onUpdateProfile(cleaned);
+    syncDraftFromProfile(cleaned);
     setEditing(false);
+    setSavedNotice(
+      user ? '个人信息已保存，正在自动同步至云端！' : '个人信息已保存至本机！',
+    );
   };
 
   const updateStatTotal = (
@@ -163,8 +288,9 @@ export function PlayerProfileSheet({
       Math.min(99, Math.round(desiredTotal)),
     );
     const nextBase = Math.max(40, Math.min(99, clampedTotal - bonus));
+    const source = editing ? buildCleanedDraft() : profile;
     const nextBaseStats = {
-      ...profile.baseStats,
+      ...source.baseStats,
       [key]: nextBase,
     };
     setDraft((prev) => ({
@@ -175,7 +301,7 @@ export function PlayerProfileSheet({
       },
     }));
     onUpdateProfile({
-      ...profile,
+      ...source,
       baseStats: nextBaseStats,
     });
   };
@@ -194,7 +320,8 @@ export function PlayerProfileSheet({
   };
 
   const togglePreferredPosition = (code: string) => {
-    const current = profile.preferredPositions ?? [];
+    const source = editing ? buildCleanedDraft() : profile;
+    const current = source.preferredPositions ?? [];
     const exists = current.includes(code);
     const nextPositions = exists
       ? current.filter((p) => p !== code)
@@ -205,7 +332,7 @@ export function PlayerProfileSheet({
       preferredPositions: nextPositions,
     }));
     onUpdateProfile({
-      ...profile,
+      ...source,
       preferredPositions: nextPositions,
     });
   };
@@ -249,26 +376,62 @@ export function PlayerProfileSheet({
 
         {/* Sheet Header */}
         <div className="px-4 pb-3 flex items-center justify-between gap-2 border-b border-light-outline-variant/50 shrink-0">
-          <div>
-            <h2 className="font-headline text-[17px] font-extrabold text-light-on-surface leading-tight">
+          <div className="min-w-0">
+            <h2 className="font-headline text-[17px] font-extrabold text-light-on-surface leading-tight truncate">
               球员属性卡 · PES 能力雷达
             </h2>
-            <p className="text-[11px] text-light-on-surface-variant">
+            <p className="text-[11px] text-light-on-surface-variant truncate">
               能力值随每日打卡、AI 动作分析与护臂训练实时成长
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭球员属性卡"
-            className="w-8 h-8 rounded-full bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center text-light-on-surface active:scale-95 transition-transform"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {editing ? (
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#16A34A] text-white text-xs font-bold active:scale-95 transition-transform shadow-xs"
+              >
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>保存</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭球员属性卡"
+              className="w-8 h-8 rounded-full bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center text-light-on-surface active:scale-95 transition-transform"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto ios-scroll px-4 pt-3.5 pb-6 space-y-4">
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handleAvatarSelected(e)}
+            className="hidden"
+          />
+          {savedNotice ? (
+            <div
+              role="status"
+              className="rounded-xl bg-[#E6F6EC] border border-[#16A34A]/35 px-3.5 py-2 text-xs font-semibold text-[#0D6E36] flex items-center gap-2"
+            >
+              <Check className="w-4 h-4 shrink-0 text-[#16A34A]" aria-hidden="true" />
+              <span>{savedNotice}</span>
+            </div>
+          ) : null}
+          {avatarError ? (
+            <div
+              role="alert"
+              className="rounded-xl bg-[#FFF2F0] border border-[#F5C2C0] px-3.5 py-2 text-xs font-medium text-[#931F0E]"
+            >
+              {avatarError}
+            </div>
+          ) : null}
           {/* 1. PES / eFootball Foil Player Card */}
           <section className="relative overflow-hidden rounded-[22px] bg-gradient-to-br from-[#0F1C34] via-[#182B4D] to-[#0B1424] text-white p-4 shadow-md border border-[#F5B942]/35">
             {/* Subtle baseball diamond geometric accent */}
@@ -298,17 +461,29 @@ export function PlayerProfileSheet({
 
                 {/* Avatar + Identity */}
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    aria-label="点击上传或更换球员头像"
+                    className="relative shrink-0 group active:scale-95 transition-transform"
+                  >
                     <ResilientImage
-                      src={ASSETS.avatarLeo}
+                      src={effectiveAvatarSrc}
                       alt={`${activeProfile.name} 头像`}
                       fallbackTitle={activeProfile.name}
                       className="w-14 h-14 rounded-2xl object-cover border-2 border-[#F5B942]/80 shadow-sm"
                     />
+                    <span className="absolute -top-1.5 -left-1.5 w-5 h-5 rounded-full bg-[#0F1C34]/90 border border-white/60 text-white flex items-center justify-center shadow-xs">
+                      {uploadingAvatar ? (
+                        <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Camera className="w-3 h-3" aria-hidden="true" />
+                      )}
+                    </span>
                     <span className="absolute -bottom-1.5 -right-1.5 px-1.5 py-0.5 rounded-md bg-[#0F1C34] border border-[#F5B942]/60 font-mono text-[10px] font-bold text-[#F5B942] tabular-nums">
                       #{activeProfile.jerseyNumber}
                     </span>
-                  </div>
+                  </button>
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
@@ -339,7 +514,7 @@ export function PlayerProfileSheet({
                   if (editing) {
                     handleSaveEdit();
                   } else {
-                    setDraft(profile);
+                    syncDraftFromProfile(profile);
                     setEditing(true);
                   }
                 }}
@@ -427,21 +602,75 @@ export function PlayerProfileSheet({
 
           {/* Inline Identity Editor (Visible when editing) */}
           {editing ? (
-            <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSaveEdit();
+              }}
+              className="bg-light-surface-container-lowest border border-[#16A34A]/45 rounded-2xl p-3.5 space-y-3 shadow-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-bold text-light-on-surface">
-                  自定义球员信息（保存后自动同步云端）
+                  编辑球员信息（点击下方「保存个人信息」生效）
                 </h3>
                 <button
                   type="button"
                   onClick={() => {
-                    setDraft(profile);
+                    syncDraftFromProfile(profile);
                     setEditing(false);
                   }}
-                  className="text-[11px] font-medium text-light-on-surface-variant"
+                  className="text-[11px] font-medium text-light-on-surface-variant shrink-0"
                 >
                   取消
                 </button>
+              </div>
+
+              {/* Avatar Photo Uploader Row */}
+              <div className="rounded-xl bg-light-surface-container-low border border-light-outline-variant p-2.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <ResilientImage
+                    src={effectiveAvatarSrc}
+                    alt="当前头像预览"
+                    fallbackTitle={draft.name}
+                    className="w-11 h-11 rounded-xl object-cover border border-light-outline-variant shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-light-on-surface">
+                      球员头像照片
+                    </div>
+                    <div className="text-[10px] text-light-on-surface-variant truncate">
+                      从相册选照片，自动居中裁剪保存
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {avatarUrl ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateAvatar(null);
+                        setSavedNotice('已恢复默认棒球头像');
+                      }}
+                      aria-label="恢复默认头像"
+                      className="w-8 h-8 rounded-lg bg-light-surface-container text-light-on-surface-variant flex items-center justify-center active:scale-95"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => avatarInputRef.current?.click()}
+                    className="min-h-[34px] px-3 py-1.5 rounded-lg bg-light-primary text-light-on-primary text-[11px] font-semibold inline-flex items-center gap-1 active:scale-95 disabled:opacity-60"
+                  >
+                    {uploadingAvatar ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{uploadingAvatar ? '处理中...' : '上传照片'}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
@@ -451,6 +680,7 @@ export function PlayerProfileSheet({
                   </span>
                   <input
                     type="text"
+                    enterKeyHint="done"
                     maxLength={24}
                     value={draft.name}
                     onChange={(e) =>
@@ -465,19 +695,21 @@ export function PlayerProfileSheet({
                     球衣号码
                   </span>
                   <input
-                    type="number"
-                    min={0}
-                    max={99}
-                    value={draft.jerseyNumber}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        jerseyNumber: Math.max(
-                          0,
-                          Math.min(99, Number(e.target.value) || 0),
-                        ),
-                      }))
-                    }
+                    type="text"
+                    inputMode="numeric"
+                    enterKeyHint="done"
+                    maxLength={2}
+                    value={jerseyInput}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                      setJerseyInput(digits);
+                      if (digits !== '') {
+                        setDraft((prev) => ({
+                          ...prev,
+                          jerseyNumber: Math.max(0, Math.min(99, Number(digits))),
+                        }));
+                      }
+                    }}
                     className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
                   />
                 </label>
@@ -567,16 +799,21 @@ export function PlayerProfileSheet({
                     年龄（岁）
                   </span>
                   <input
-                    type="number"
-                    min={4}
-                    max={99}
-                    value={draft.age}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        age: Number(e.target.value) || 0,
-                      }))
-                    }
+                    type="text"
+                    inputMode="numeric"
+                    enterKeyHint="done"
+                    maxLength={2}
+                    value={ageInput}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                      setAgeInput(digits);
+                      if (digits !== '') {
+                        setDraft((prev) => ({
+                          ...prev,
+                          age: Number(digits),
+                        }));
+                      }
+                    }}
                     className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
                   />
                 </label>
@@ -586,16 +823,21 @@ export function PlayerProfileSheet({
                     身高（cm）
                   </span>
                   <input
-                    type="number"
-                    min={80}
-                    max={230}
-                    value={draft.heightCm}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        heightCm: Number(e.target.value) || 0,
-                      }))
-                    }
+                    type="text"
+                    inputMode="numeric"
+                    enterKeyHint="done"
+                    maxLength={3}
+                    value={heightInput}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 3);
+                      setHeightInput(digits);
+                      if (digits !== '') {
+                        setDraft((prev) => ({
+                          ...prev,
+                          heightCm: Number(digits),
+                        }));
+                      }
+                    }}
                     className="mt-1 w-full h-9 px-2.5 rounded-xl bg-light-surface border border-light-outline-variant font-mono text-xs font-semibold text-light-on-surface focus:outline-none focus:border-light-primary"
                   />
                 </label>
@@ -608,6 +850,7 @@ export function PlayerProfileSheet({
                   </span>
                   <input
                     type="text"
+                    enterKeyHint="done"
                     maxLength={40}
                     placeholder="例如：巴黎 / 上海"
                     value={draft.location}
@@ -624,6 +867,7 @@ export function PlayerProfileSheet({
                   </span>
                   <input
                     type="text"
+                    enterKeyHint="done"
                     maxLength={48}
                     placeholder="例如：钻石棒球俱乐部"
                     value={draft.clubName}
@@ -635,10 +879,31 @@ export function PlayerProfileSheet({
                 </label>
               </div>
 
+              {/* Prominent Bottom Save & Cancel Action Bar */}
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    syncDraftFromProfile(profile);
+                    setEditing(false);
+                  }}
+                  className="min-h-[42px] rounded-xl bg-light-surface-container-low border border-light-outline-variant text-light-on-surface text-xs font-semibold active:scale-95 transition-transform"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="col-span-2 min-h-[42px] rounded-xl bg-[#16A34A] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98] transition-transform"
+                >
+                  <Check className="w-4 h-4" aria-hidden="true" />
+                  <span>保存个人信息</span>
+                </button>
+              </div>
+
               <p className="text-[10px] text-light-on-surface-variant">
                 提示：下方守位图与 6 项运动能力随时可直接点选或拖动实时调节。
               </p>
-            </section>
+            </form>
           ) : null}
 
           {/* 1.5 PES-Style Interactive Baseball Preferred Positions Map */}
