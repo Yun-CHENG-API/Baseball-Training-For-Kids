@@ -385,6 +385,15 @@ export interface SyncableTrainingPayload {
   hasUnreadHighlights: boolean;
 }
 
+function filterPlainMaps<T>(arr: unknown, maxLen: number, fromEnd = false): T[] {
+  if (!Array.isArray(arr)) return [];
+  const maps = arr.filter(
+    (item): item is T =>
+      item !== null && typeof item === 'object' && !Array.isArray(item),
+  );
+  return fromEnd ? maps.slice(-maxLen) : maps.slice(0, maxLen);
+}
+
 export function sanitizeTrainingPayloadForCloud(
   payload: SyncableTrainingPayload,
 ): SyncableTrainingPayload {
@@ -397,37 +406,25 @@ export function sanitizeTrainingPayloadForCloud(
 
   return stripUndefinedDeep({
     playerProfile: sanitizePlayerProfile(payload.playerProfile),
-    drills: Array.isArray(payload.drills) ? payload.drills.slice(0, 30) : [],
-    rules: Array.isArray(payload.rules) ? payload.rules.slice(0, 20) : [],
-    sessions: Array.isArray(payload.sessions) ? payload.sessions.slice(0, 120) : [],
-    formFindings: Array.isArray(payload.formFindings)
-      ? payload.formFindings.slice(0, 20)
-      : [],
-    pitchLogs: Array.isArray(payload.pitchLogs)
-      ? payload.pitchLogs.slice(0, 400)
-      : [],
-    checkIns: Array.isArray(payload.checkIns)
-      ? payload.checkIns.slice(-1200)
-      : [],
-    statSnapshots: Array.isArray(payload.statSnapshots)
-      ? payload.statSnapshots.slice(0, 60)
-      : [],
+    drills: filterPlainMaps<DailyDrill>(payload.drills, 30),
+    rules: filterPlainMaps<BaseballRule>(payload.rules, 20),
+    sessions: filterPlainMaps<RecordedSession>(payload.sessions, 120),
+    formFindings: filterPlainMaps<FormFinding>(payload.formFindings, 20),
+    pitchLogs: filterPlainMaps<PitchLogEntry>(payload.pitchLogs, 400),
+    checkIns: filterPlainMaps<TrainingCheckIn>(payload.checkIns, 1200, true),
+    statSnapshots: filterPlainMaps<StatSnapshot>(payload.statSnapshots, 60),
     followedStarIds: Array.isArray(payload.followedStarIds)
       ? payload.followedStarIds
           .filter((id): id is string => typeof id === 'string' && id.length <= 128)
           .slice(0, 40)
       : [],
-    customMlbStars: Array.isArray(payload.customMlbStars)
-      ? payload.customMlbStars.slice(0, 30)
-      : [],
+    customMlbStars: filterPlainMaps<MlbStarProfile>(payload.customMlbStars, 30),
     savedProIds: Array.isArray(payload.savedProIds)
       ? payload.savedProIds
           .filter((id): id is string => typeof id === 'string' && id.length <= 128)
           .slice(0, 40)
       : [],
-    proBreakdowns: Array.isArray(payload.proBreakdowns)
-      ? payload.proBreakdowns.slice(0, 30)
-      : [],
+    proBreakdowns: filterPlainMaps<ProBreakdown>(payload.proBreakdowns, 30),
     lastProSyncAt: Math.max(0, Math.round(Number(payload.lastProSyncAt) || Date.now())),
     syncIntervalDays: validInterval,
     syncGeneration: Math.round(clamp(Number(payload.syncGeneration) || 0, 0, 100000)),

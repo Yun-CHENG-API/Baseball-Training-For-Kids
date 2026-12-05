@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  deleteDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -414,6 +415,7 @@ export default function App() {
   syncGenRef.current = syncGeneration;
 
   const cloudDocExistsRef = useRef(false);
+  const existingDocNeedsMigrationRef = useRef(false);
   const hasSeededCloudRef = useRef(false);
   const lastSyncedCloudJsonRef = useRef<string | null>(null);
   const lastSyncedServerTimeRef = useRef<number>(0);
@@ -588,19 +590,44 @@ export default function App() {
       setCloudSyncStatus('syncing');
 
       try {
-        if (mode === 'update') {
-          await updateDoc(userDocRef, {
-            ...payloadToWrite,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
+        const sanitizedPayload = sanitizeTrainingPayloadForCloud(payloadToWrite);
+        const writeCreate = async () => {
           await setDoc(userDocRef, {
-            ...payloadToWrite,
+            ...sanitizedPayload,
             ownerId: uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
           cloudDocExistsRef.current = true;
+          existingDocNeedsMigrationRef.current = false;
+        };
+
+        if (mode === 'update') {
+          try {
+            await updateDoc(userDocRef, {
+              ...sanitizedPayload,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (updateErr) {
+            const updateCode =
+              typeof (updateErr as { code?: unknown })?.code === 'string'
+                ? (updateErr as { code: string }).code
+                : '';
+            if (updateCode === 'not-found') {
+              await writeCreate();
+            } else if (
+              updateCode === 'permission-denied' &&
+              existingDocNeedsMigrationRef.current
+            ) {
+              // Self-heal legacy user docs that carry deprecated keys or missing createdAt/ownerId
+              await deleteDoc(userDocRef);
+              await writeCreate();
+            } else {
+              throw updateErr;
+            }
+          }
+        } else {
+          await writeCreate();
         }
 
         lastSyncedCloudJsonRef.current = serialized;
@@ -674,6 +701,7 @@ export default function App() {
     const userDocRef = doc(db, 'users', uid);
 
     cloudDocExistsRef.current = false;
+    existingDocNeedsMigrationRef.current = false;
     hasSeededCloudRef.current = false;
     hasInitialHydratedRef.current = false;
     hasPendingLocalCloudWriteRef.current = false;
@@ -717,6 +745,36 @@ export default function App() {
           const isFirstDocSighting = !cloudDocExistsRef.current;
           cloudDocExistsRef.current = true;
           syncCloudAvatarOnce();
+
+          const rawRecord = snapshot.data() as Record<string, unknown>;
+          const allowedDocKeys = new Set([
+            'ownerId',
+            'playerProfile',
+            'drills',
+            'rules',
+            'sessions',
+            'formFindings',
+            'pitchLogs',
+            'checkIns',
+            'statSnapshots',
+            'followedStarIds',
+            'customMlbStars',
+            'savedProIds',
+            'proBreakdowns',
+            'lastProSyncAt',
+            'syncIntervalDays',
+            'syncGeneration',
+            'hasUnreadHighlights',
+            'createdAt',
+            'updatedAt',
+          ]);
+          const hasUnexpectedKeys = Object.keys(rawRecord).some(
+            (key) => !allowedDocKeys.has(key),
+          );
+          const missingCoreMeta =
+            rawRecord.ownerId !== uid || !rawRecord.createdAt;
+          existingDocNeedsMigrationRef.current =
+            hasUnexpectedKeys || missingCoreMeta;
 
           // Never let a local optimistic echo overwrite React state
           if (snapshot.metadata.hasPendingWrites) {
@@ -970,7 +1028,6 @@ export default function App() {
 
       const uid = authUserRef.current?.uid;
       if (uid) {
-        hasPendingLocalCloudWriteRef.current = true;
         if (cloudSyncTimerRef.current !== null) {
           window.clearTimeout(cloudSyncTimerRef.current);
           cloudSyncTimerRef.current = null;

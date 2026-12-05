@@ -54,21 +54,21 @@ service cloud.firestore {
           'baseStats',
           'avatarPreset'
         ])
-        && profile.name is string && profile.name.size() >= 1 && profile.name.size() <= 40
-        && profile.jerseyNumber is int && profile.jerseyNumber >= 0 && profile.jerseyNumber <= 99
-        && profile.position is string && profile.position.size() >= 1 && profile.position.size() <= 24
+        && profile.name is string && profile.name.size() >= 1 && profile.name.size() <= 80
+        && profile.jerseyNumber is number && profile.jerseyNumber >= 0 && profile.jerseyNumber <= 99
+        && profile.position is string && profile.position.size() >= 1 && profile.position.size() <= 40
         && (!('preferredPositions' in profile) || (
           profile.preferredPositions is list
           && profile.preferredPositions.size() <= 9
           && (profile.preferredPositions.size() == 0 || (profile.preferredPositions[0] is string && profile.preferredPositions[0].size() <= 16))
         ))
-        && profile.batsThrows is string && profile.batsThrows.size() >= 1 && profile.batsThrows.size() <= 24
-        && profile.ageGroup is string && profile.ageGroup.size() >= 1 && profile.ageGroup.size() <= 16
-        && (!('gender' in profile) || (profile.gender is string && profile.gender.size() >= 1 && profile.gender.size() <= 16))
-        && (!('age' in profile) || (profile.age is int && profile.age >= 4 && profile.age <= 99))
-        && (!('heightCm' in profile) || (profile.heightCm is int && profile.heightCm >= 80 && profile.heightCm <= 230))
-        && (!('location' in profile) || (profile.location is string && profile.location.size() <= 40))
-        && (!('clubName' in profile) || (profile.clubName is string && profile.clubName.size() <= 48))
+        && profile.batsThrows is string && profile.batsThrows.size() >= 1 && profile.batsThrows.size() <= 40
+        && profile.ageGroup is string && profile.ageGroup.size() >= 1 && profile.ageGroup.size() <= 24
+        && (!('gender' in profile) || (profile.gender is string && profile.gender.size() >= 1 && profile.gender.size() <= 24))
+        && (!('age' in profile) || (profile.age is number && profile.age >= 4 && profile.age <= 99))
+        && (!('heightCm' in profile) || (profile.heightCm is number && profile.heightCm >= 80 && profile.heightCm <= 230))
+        && (!('location' in profile) || (profile.location is string && profile.location.size() <= 80))
+        && (!('clubName' in profile) || (profile.clubName is string && profile.clubName.size() <= 120))
         && (!('avatarPreset' in profile) || (profile.avatarPreset is string && profile.avatarPreset.size() <= 64))
         && profile.baseStats is map
         && profile.baseStats.keys().hasAll(['contact', 'power', 'control', 'fielding', 'speed', 'stamina'])

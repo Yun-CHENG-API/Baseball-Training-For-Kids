@@ -11,6 +11,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ClipboardCheck,
   Cloud,
   CloudOff,
   Copy,
@@ -18,6 +19,8 @@ import {
   Edit3,
   HardDrive,
   Loader2,
+  Lock,
+  LockOpen,
   LogIn,
   LogOut,
   MapPin,
@@ -34,6 +37,7 @@ import type {
   CloudSyncStatus,
   ComputedPlayerRatings,
   OneDriveSyncState,
+  PlayerBaseStats,
   PlayerProfile,
   PlayerStatKey,
 } from '../types';
@@ -45,7 +49,15 @@ import {
   GENDER_OPTIONS,
   PLAYER_POSITION_OPTIONS,
 } from '../data/trainingData';
+import {
+  ABILITY_STANDARDS_BY_AGE,
+  AGE_BENCHMARK_SCORE,
+  getAbilityTierLabel,
+  resolveAgeStandardGroup,
+  type AgeStandardGroup,
+} from '../data/abilityStandards';
 import { getPesStatColor } from '../utils/playerRatings';
+import { AbilityStandardAssessor } from './AbilityStandardAssessor';
 import { ResilientImage } from './ResilientImage';
 
 interface PlayerProfileSheetProps {
@@ -218,6 +230,31 @@ export function PlayerProfileSheet({
   } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [assessorOpen, setAssessorOpen] = useState(false);
+  const [manualStatsLocked, setManualStatsLocked] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem('diamond_club_stats_lock_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleManualStatsLocked = (nextLocked?: boolean) => {
+    setManualStatsLocked((prev) => {
+      const value = typeof nextLocked === 'boolean' ? nextLocked : !prev;
+      try {
+        if (value) {
+          window.localStorage.setItem('diamond_club_stats_lock_v1', '1');
+        } else {
+          window.localStorage.removeItem('diamond_club_stats_lock_v1');
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+      return value;
+    });
+  };
 
   const effectiveAvatarSrc = avatarUrl || ASSETS.avatarLeo;
 
@@ -256,6 +293,7 @@ export function PlayerProfileSheet({
   useEffect(() => {
     if (!open) {
       setEditing(false);
+      setAssessorOpen(false);
       setInputValues({});
       setDraggingStat(null);
       draggingStatRef.current = null;
@@ -274,12 +312,23 @@ export function PlayerProfileSheet({
 
   const activeProfile = editing ? draft : profile;
   const positionShort = activeProfile.position.split(' ')[0] || 'SS';
+  const ageStandardGroup = resolveAgeStandardGroup(
+    activeProfile.ageGroup,
+    activeProfile.age,
+  );
+  const ageStandard = ABILITY_STANDARDS_BY_AGE[ageStandardGroup];
 
   // Hexagonal Radar geometry
   const cx = 160;
   const cy = 128;
   const maxR = 84;
   const rings = [0.25, 0.5, 0.75, 1];
+
+  const benchmarkPolygonPoints = HEX_ANGLES.map((angle) => {
+    const r = normalizeStatToRadius(AGE_BENCHMARK_SCORE, maxR);
+    const pt = polarPoint(cx, cy, r, angle);
+    return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+  }).join(' ');
 
   const basePolygonPoints = ratings.stats
     .map((stat, idx) => {
@@ -411,6 +460,28 @@ export function PlayerProfileSheet({
       ...source,
       baseStats: nextBaseStats,
     });
+  };
+
+  const handleApplyStandardAssessment = (
+    nextBaseStats: PlayerBaseStats,
+    options: { lockManualAfterApply: boolean; evaluatedGroup: AgeStandardGroup },
+  ) => {
+    const source = editing ? buildCleanedDraft() : profile;
+    const nextProfile: PlayerProfile = {
+      ...source,
+      baseStats: nextBaseStats,
+    };
+    setDraft(nextProfile);
+    onUpdateProfile(nextProfile);
+    if (options.lockManualAfterApply) {
+      toggleManualStatsLocked(true);
+    }
+    setAssessorOpen(false);
+    setSavedNotice(
+      options.lockManualAfterApply
+        ? `已按 ${options.evaluatedGroup} 年龄标准写入基础能力，并已开启家长滑块锁！`
+        : `已按 ${options.evaluatedGroup} 年龄标准写入 6 项基础能力！`,
+    );
   };
 
   const commitStatInput = (key: PlayerStatKey, bonus: number) => {
@@ -1246,7 +1317,11 @@ export function PlayerProfileSheet({
                   综合评定 <span className={`font-mono font-bold ${ovrPalette.text}`}>{ratings.ovr}</span> · 实线含近期训练成长加成
                 </p>
               </div>
-              <div className="flex items-center gap-2.5 text-[10px] text-light-on-surface-variant shrink-0">
+              <div className="flex items-center gap-2 text-[10px] text-light-on-surface-variant shrink-0 flex-wrap justify-end">
+                <span className="inline-flex items-center gap-1 text-[#B45309] font-semibold">
+                  <span className="w-2.5 h-0.5 border-t border-dashed border-[#D97706]" />
+                  {ageStandardGroup}达标 {AGE_BENCHMARK_SCORE}
+                </span>
                 <span className="inline-flex items-center gap-1">
                   <span className="w-2.5 h-0.5 bg-[#94A3B8] border-t border-dashed border-[#64748B]" />
                   基础
@@ -1304,6 +1379,16 @@ export function PlayerProfileSheet({
                     />
                   );
                 })}
+
+                {/* Age-Group Benchmark Polygon (Amber Dashed Reference at 72) */}
+                <polygon
+                  points={benchmarkPolygonPoints}
+                  fill="none"
+                  stroke="#D97706"
+                  strokeOpacity="0.65"
+                  strokeWidth="1.3"
+                  strokeDasharray="4 3"
+                />
 
                 {/* Base Ability Polygon (Dashed Reference) */}
                 <polygon
@@ -1374,7 +1459,7 @@ export function PlayerProfileSheet({
             </div>
           </section>
 
-          {/* 3. PES Color-Coded Attribute Bars (Interactive Sliders + Direct Numeric Input) */}
+          {/* 3. PES Color-Coded Attribute Bars (Age-Standardized Assessment + Parent Lock + Sliders) */}
           <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -1382,13 +1467,68 @@ export function PlayerProfileSheet({
                   各项运动能力明细
                 </h3>
                 <p className="text-[10px] text-light-on-surface-variant mt-0.5">
-                  支持直接点击数值输入，或左右拖动滑块实时调整
+                  当前参照 {ageStandardGroup} 标准（{ageStandard.ageRangeLabel.split(' · ')[0]} · 同龄达标 {AGE_BENCHMARK_SCORE} 分）
                 </p>
               </div>
               <span className="text-[10px] font-mono text-light-on-surface-variant shrink-0 pt-0.5">
                 85+ 绿 · 75+ 金 · 65+ 蓝
               </span>
             </div>
+
+            {/* Age-Standard Guided Test CTA + Parent Anti-Tamper Slider Lock */}
+            <div className="grid grid-cols-5 gap-2">
+              <button
+                type="button"
+                onClick={() => setAssessorOpen((prev) => !prev)}
+                className={`col-span-3 min-h-[42px] px-3 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 transition-transform active:scale-[0.98] whitespace-nowrap ${
+                  assessorOpen
+                    ? 'bg-[#0F1C34] text-white'
+                    : 'bg-[#EDF8F1] text-[#115E30] border border-[#BBE5CB]'
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {assessorOpen
+                    ? '收起标准测评表'
+                    : `按 ${ageStandardGroup} 标准实测定级`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleManualStatsLocked()}
+                aria-pressed={manualStatsLocked}
+                className={`col-span-2 min-h-[42px] px-2.5 rounded-xl text-[11px] font-semibold inline-flex items-center justify-center gap-1 border transition-colors active:scale-[0.98] whitespace-nowrap ${
+                  manualStatsLocked
+                    ? 'bg-[#FEF7E6] text-[#92400E] border-[#F5B942]/60'
+                    : 'bg-light-surface text-light-on-surface-variant border-light-outline-variant'
+                }`}
+              >
+                {manualStatsLocked ? (
+                  <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <LockOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{manualStatsLocked ? '已锁防误调' : '锁定滑块'}</span>
+              </button>
+            </div>
+
+            {manualStatsLocked && !assessorOpen ? (
+              <p className="text-[11px] text-[#92400E] bg-[#FEF7E6] border border-[#F5B942]/40 rounded-xl px-3 py-2 leading-snug">
+                家长防误调锁已开启：手动拖动已锁定，小朋友无法随意改动基础分；每日打卡与训练加成仍会自动累加。如需重评，请点上方「按 {ageStandardGroup} 标准实测定级」或解锁。
+              </p>
+            ) : null}
+
+            {assessorOpen ? (
+              <AbilityStandardAssessor
+                ageGroup={activeProfile.ageGroup}
+                age={activeProfile.age}
+                currentBaseStats={activeProfile.baseStats}
+                manualLocked={manualStatsLocked}
+                onApplyBaseStats={handleApplyStandardAssessment}
+                onClose={() => setAssessorOpen(false)}
+              />
+            ) : null}
 
             <div className="space-y-3.5">
               {ratings.stats.map((stat) => {
@@ -1400,6 +1540,8 @@ export function PlayerProfileSheet({
                 );
                 const minTotal = Math.min(99, 40 + stat.bonus);
                 const palette = getPesStatColor(effectiveTotal);
+                const tierInfo = getAbilityTierLabel(effectiveBase);
+                const benchmarkPercent = ((AGE_BENCHMARK_SCORE - 40) / 59) * 100;
                 const thumbPercent = Math.max(
                   0,
                   Math.min(100, ((effectiveTotal - 40) / 59) * 100),
@@ -1424,6 +1566,7 @@ export function PlayerProfileSheet({
                 };
 
                 const handleSliderPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+                  if (manualStatsLocked) return;
                   e.preventDefault();
                   try {
                     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1449,6 +1592,7 @@ export function PlayerProfileSheet({
                 };
 
                 const handleSliderPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+                  if (manualStatsLocked) return;
                   if (draggingStatRef.current?.key !== stat.key) return;
                   e.preventDefault();
                   const nextTotal = computeValueFromClientX(
@@ -1490,9 +1634,15 @@ export function PlayerProfileSheet({
                         <span className="font-mono text-[10px] font-semibold tracking-wider text-light-on-surface-variant">
                           {stat.enLabel}
                         </span>
+                        <span className="text-[#CBD5E1]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className={`text-[10px] font-semibold ${tierInfo.toneClass}`}>
+                          {ageStandardGroup} {tierInfo.label}
+                        </span>
                         {stat.bonus > 0 ? (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#EDF8F1] text-[#115E30] font-mono text-[10px] font-bold tabular-nums">
-                            训练 +{stat.bonus}
+                          <span className="font-mono text-[10px] font-bold text-[#12803E] tabular-nums">
+                            · 训练 +{stat.bonus}
                           </span>
                         ) : null}
                       </div>
@@ -1507,9 +1657,14 @@ export function PlayerProfileSheet({
                           pattern="[0-9]*"
                           autoComplete="off"
                           maxLength={2}
+                          readOnly={manualStatsLocked}
                           aria-label={`${stat.label}能力数值（范围 ${minTotal} 到 99）`}
                           value={displayValue}
                           onFocus={(e) => {
+                            if (manualStatsLocked) {
+                              e.currentTarget.blur();
+                              return;
+                            }
                             setInputValues((prev) => ({
                               ...prev,
                               [stat.key]: String(effectiveTotal),
@@ -1517,6 +1672,7 @@ export function PlayerProfileSheet({
                             selectAllOnFocus(e);
                           }}
                           onChange={(e) => {
+                            if (manualStatsLocked) return;
                             const digits = normalizeNumericInput(e.target.value, 2);
                             setInputValues((prev) => ({
                               ...prev,
@@ -1529,21 +1685,28 @@ export function PlayerProfileSheet({
                               }
                             }
                           }}
-                          onBlur={() => commitStatInput(stat.key, stat.bonus)}
+                          onBlur={() => {
+                            if (!manualStatsLocked) {
+                              commitStatInput(stat.key, stat.bonus);
+                            }
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.currentTarget.blur();
                             }
                           }}
-                          className={`w-[44px] h-7 text-center rounded-lg font-mono text-[13px] font-extrabold tabular-nums border border-current/20 transition-colors focus:outline-none focus:ring-2 focus:ring-[#1C2D4A]/25 ${palette.pillBg} ${palette.pillText}`}
+                          className={`w-[44px] h-7 text-center rounded-lg font-mono text-[13px] font-extrabold tabular-nums border border-current/20 transition-colors focus:outline-none focus:ring-2 focus:ring-[#1C2D4A]/25 ${palette.pillBg} ${palette.pillText} ${
+                            manualStatsLocked ? 'opacity-85 cursor-default' : ''
+                          }`}
                         />
                       </div>
                     </div>
 
-                    {/* Pointer-Captured Tactile PES Slider Track (Mobile-Safe, Zero Snap-Back) */}
+                    {/* Pointer-Captured Tactile PES Slider Track with Age Benchmark Tick (72) */}
                     <div
                       role="slider"
-                      tabIndex={0}
+                      tabIndex={manualStatsLocked ? -1 : 0}
+                      aria-disabled={manualStatsLocked}
                       aria-label={`拖动调整${stat.label}能力值`}
                       aria-valuemin={minTotal}
                       aria-valuemax={99}
@@ -1553,6 +1716,7 @@ export function PlayerProfileSheet({
                       onPointerUp={finishSliderDrag}
                       onPointerCancel={finishSliderDrag}
                       onKeyDown={(e) => {
+                        if (manualStatsLocked) return;
                         if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
                           e.preventDefault();
                           updateStatTotal(
@@ -1569,9 +1733,13 @@ export function PlayerProfileSheet({
                           );
                         }
                       }}
-                      className="relative h-8 flex items-center select-none touch-none cursor-pointer focus:outline-none"
+                      className={`relative h-8 flex items-center select-none focus:outline-none ${
+                        manualStatsLocked
+                          ? 'cursor-default opacity-80'
+                          : 'touch-none cursor-pointer'
+                      }`}
                     >
-                      <div className="w-full h-2.5 rounded-full bg-[#EEF2F6] overflow-hidden pointer-events-none">
+                      <div className="relative w-full h-2.5 rounded-full bg-[#EEF2F6] overflow-hidden pointer-events-none">
                         <div
                           className={`h-full rounded-full ${
                             isDraggingThis ? '' : 'transition-colors duration-150'
@@ -1580,13 +1748,23 @@ export function PlayerProfileSheet({
                         />
                       </div>
 
+                      {/* Age-Group Standard Benchmark Tick Marker at 72 */}
+                      <div
+                        aria-hidden="true"
+                        title={`${ageStandardGroup} 同龄达标基准线 (${AGE_BENCHMARK_SCORE})`}
+                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[2px] h-4 rounded-full bg-[#D97706]/80"
+                        style={{ left: `${benchmarkPercent}%` }}
+                      />
+
                       {/* Visible Slider Thumb */}
                       <div
                         aria-hidden="true"
                         className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-white shadow-[0_1px_5px_rgba(15,28,52,0.3)] border-[2.5px] ${
-                          isDraggingThis
-                            ? 'w-[22px] h-[22px] scale-105'
-                            : 'w-[20px] h-[20px] transition-transform duration-100'
+                          manualStatsLocked
+                            ? 'w-[16px] h-[16px]'
+                            : isDraggingThis
+                              ? 'w-[22px] h-[22px] scale-105'
+                              : 'w-[20px] h-[20px] transition-transform duration-100'
                         }`}
                         style={{
                           left: `clamp(10px, ${thumbPercent}%, calc(100% - 10px))`,
@@ -1596,7 +1774,7 @@ export function PlayerProfileSheet({
                     </div>
 
                     <p className="text-[10px] text-light-on-surface-variant leading-tight">
-                      {stat.hint}
+                      {ageStandard.criteria[stat.key].testMethod} · 达标参考 {ageStandard.criteria[stat.key].levels[2].metric}（{AGE_BENCHMARK_SCORE}分）
                     </p>
                   </div>
                 );
