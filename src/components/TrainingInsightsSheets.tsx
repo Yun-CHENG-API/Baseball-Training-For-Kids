@@ -119,7 +119,7 @@ interface TrainingCalendarSheetProps {
   googleConnected?: boolean;
   googleSyncStatus?: CloudSyncStatus;
   lastGoogleSyncAt?: number | null;
-  onForceGoogleSync?: () => Promise<void>;
+  onForceGoogleSync?: () => Promise<boolean>;
   oneDrive?: OneDriveSyncState;
   lastIcloudBackupAt?: number | null;
   onBackupToICloud?: () => Promise<{ ok: boolean; message: string }>;
@@ -969,11 +969,18 @@ export function TrainingCalendarSheet({
                   type="button"
                   onClick={async () => {
                     if (googleConnected && onForceGoogleSync) {
-                      await onForceGoogleSync();
-                      setBackupNotice({
-                        tone: 'ok',
-                        text: '已将最新 U10→U12 档案与头像同步至 Google 云端！',
-                      });
+                      const ok = await onForceGoogleSync();
+                      setBackupNotice(
+                        ok
+                          ? {
+                              tone: 'ok',
+                              text: '已将最新 U10→U12 档案与头像同步至 Google 云端！',
+                            }
+                          : {
+                              tone: 'err',
+                              text: 'Google 同步暂未完成，您的记录已安全保存在本机，请稍后重试。',
+                            },
+                      );
                     } else if (oneDrive?.connected && onBackupOneDriveNow) {
                       const res = await onBackupOneDriveNow();
                       setBackupNotice({

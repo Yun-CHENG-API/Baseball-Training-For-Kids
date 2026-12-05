@@ -1362,7 +1362,7 @@ export function SwingRecorderModal({
                   step={0.2}
                   value={trimStart}
                   onChange={(e) => setTrimStart(Number(e.target.value))}
-                  className="w-full accent-blaze"
+                  className="w-full accent-blaze touch-none"
                 />
               </label>
 
@@ -1377,7 +1377,7 @@ export function SwingRecorderModal({
                   step={0.2}
                   value={trimEnd}
                   onChange={(e) => setTrimEnd(Number(e.target.value))}
-                  className="w-full accent-blaze"
+                  className="w-full accent-blaze touch-none"
                 />
               </label>
             </div>

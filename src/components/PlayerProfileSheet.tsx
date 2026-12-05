@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FocusEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FocusEvent,
+  type PointerEvent,
+} from 'react';
 import {
   Building2,
   Camera,
@@ -64,7 +71,7 @@ interface PlayerProfileSheetProps {
   syncError: string | null;
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
-  onForceCloudSync: () => Promise<void>;
+  onForceCloudSync: () => Promise<boolean>;
 }
 
 /**
@@ -178,6 +185,12 @@ export function PlayerProfileSheet({
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const iCloudImportRef = useRef<HTMLInputElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const jerseyElRef = useRef<HTMLInputElement | null>(null);
+  const ageElRef = useRef<HTMLInputElement | null>(null);
+  const heightElRef = useRef<HTMLInputElement | null>(null);
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
+  const clubInputRef = useRef<HTMLInputElement | null>(null);
   const [cloudNotice, setCloudNotice] = useState<{
     tone: 'ok' | 'err';
     text: string;
@@ -194,6 +207,15 @@ export function PlayerProfileSheet({
   const [inputValues, setInputValues] = useState<
     Partial<Record<PlayerStatKey, string>>
   >({});
+  const [draggingStat, setDraggingStat] = useState<{
+    key: PlayerStatKey;
+    total: number;
+  } | null>(null);
+  const draggingStatRef = useRef<{
+    key: PlayerStatKey;
+    total: number;
+    bonus: number;
+  } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -235,6 +257,8 @@ export function PlayerProfileSheet({
     if (!open) {
       setEditing(false);
       setInputValues({});
+      setDraggingStat(null);
+      draggingStatRef.current = null;
       setSavedNotice(null);
       setAvatarError(null);
     }
@@ -274,10 +298,33 @@ export function PlayerProfileSheet({
     .join(' ');
 
   const buildCleanedDraft = (): PlayerProfile => {
-    const cleanedName = draft.name.trim().slice(0, 40) || profile.name || 'Leo';
-    const parsedJersey = Number(jerseyInput);
-    const parsedAge = Number(ageInput);
-    const parsedHeight = Number(heightInput);
+    const liveName =
+      nameInputRef.current !== null ? nameInputRef.current.value : draft.name;
+    const liveJerseyRaw =
+      jerseyElRef.current !== null
+        ? normalizeNumericInput(jerseyElRef.current.value, 2)
+        : jerseyInput;
+    const liveAgeRaw =
+      ageElRef.current !== null
+        ? normalizeNumericInput(ageElRef.current.value, 2)
+        : ageInput;
+    const liveHeightRaw =
+      heightElRef.current !== null
+        ? normalizeNumericInput(heightElRef.current.value, 3)
+        : heightInput;
+    const liveLocation =
+      locationInputRef.current !== null
+        ? locationInputRef.current.value
+        : draft.location;
+    const liveClub =
+      clubInputRef.current !== null
+        ? clubInputRef.current.value
+        : draft.clubName;
+
+    const cleanedName = liveName.trim().slice(0, 40) || profile.name || 'Leo';
+    const parsedJersey = Number(liveJerseyRaw);
+    const parsedAge = Number(liveAgeRaw);
+    const parsedHeight = Number(liveHeightRaw);
 
     return {
       ...draft,
@@ -287,7 +334,7 @@ export function PlayerProfileSheet({
         Math.min(
           99,
           Math.round(
-            Number.isFinite(parsedJersey) && jerseyInput.trim() !== ''
+            Number.isFinite(parsedJersey) && liveJerseyRaw.trim() !== ''
               ? parsedJersey
               : draft.jerseyNumber,
           ),
@@ -299,7 +346,7 @@ export function PlayerProfileSheet({
         Math.min(
           99,
           Math.round(
-            Number.isFinite(parsedAge) && ageInput.trim() !== ''
+            Number.isFinite(parsedAge) && liveAgeRaw.trim() !== ''
               ? parsedAge
               : draft.age || 9,
           ),
@@ -310,24 +357,30 @@ export function PlayerProfileSheet({
         Math.min(
           230,
           Math.round(
-            Number.isFinite(parsedHeight) && heightInput.trim() !== ''
+            Number.isFinite(parsedHeight) && liveHeightRaw.trim() !== ''
               ? parsedHeight
               : draft.heightCm || 138,
           ),
         ),
       ),
-      location: draft.location.trim().slice(0, 40),
-      clubName: draft.clubName.trim().slice(0, 48),
+      location: liveLocation.trim().slice(0, 40),
+      clubName: liveClub.trim().slice(0, 48),
     };
   };
 
   const handleSaveEdit = () => {
+    if (
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
     const cleaned = buildCleanedDraft();
     onUpdateProfile(cleaned);
     syncDraftFromProfile(cleaned);
     setEditing(false);
     setSavedNotice(
-      user ? '个人信息已保存，正在自动同步至云端！' : '个人信息已保存至本机！',
+      user ? '个人信息已保存，并立即同步至云端！' : '个人信息已保存至本机！',
     );
   };
 
@@ -733,9 +786,10 @@ export function PlayerProfileSheet({
                     球员姓名
                   </span>
                   <input
+                    ref={nameInputRef}
                     type="text"
                     enterKeyHint="done"
-                    maxLength={24}
+                    maxLength={40}
                     value={draft.name}
                     onChange={(e) =>
                       setDraft((prev) => ({ ...prev, name: e.target.value }))
@@ -749,6 +803,7 @@ export function PlayerProfileSheet({
                     球衣号码
                   </span>
                   <input
+                    ref={jerseyElRef}
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
@@ -857,6 +912,7 @@ export function PlayerProfileSheet({
                     年龄（岁）
                   </span>
                   <input
+                    ref={ageElRef}
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
@@ -885,6 +941,7 @@ export function PlayerProfileSheet({
                     身高（cm）
                   </span>
                   <input
+                    ref={heightElRef}
                     type="text"
                     inputMode="numeric"
                     pattern="[0-9]*"
@@ -915,6 +972,7 @@ export function PlayerProfileSheet({
                     所在地
                   </span>
                   <input
+                    ref={locationInputRef}
                     type="text"
                     enterKeyHint="done"
                     maxLength={40}
@@ -932,6 +990,7 @@ export function PlayerProfileSheet({
                     所属培训部 / 俱乐部
                   </span>
                   <input
+                    ref={clubInputRef}
                     type="text"
                     enterKeyHint="done"
                     maxLength={48}
@@ -1333,15 +1392,93 @@ export function PlayerProfileSheet({
 
             <div className="space-y-3.5">
               {ratings.stats.map((stat) => {
-                const palette = getPesStatColor(stat.total);
+                const isDraggingThis = draggingStat?.key === stat.key;
+                const effectiveTotal = isDraggingThis ? draggingStat.total : stat.total;
+                const effectiveBase = Math.max(
+                  40,
+                  Math.min(99, effectiveTotal - stat.bonus),
+                );
+                const minTotal = Math.min(99, 40 + stat.bonus);
+                const palette = getPesStatColor(effectiveTotal);
                 const thumbPercent = Math.max(
                   0,
-                  Math.min(100, ((stat.total - 40) / 59) * 100),
+                  Math.min(100, ((effectiveTotal - 40) / 59) * 100),
                 );
                 const displayValue =
                   inputValues[stat.key] !== undefined
                     ? inputValues[stat.key]
-                    : String(stat.total);
+                    : String(effectiveTotal);
+
+                const computeValueFromClientX = (
+                  el: HTMLDivElement,
+                  clientX: number,
+                ): number => {
+                  const rect = el.getBoundingClientRect();
+                  if (rect.width <= 0) return effectiveTotal;
+                  const ratio = Math.max(
+                    0,
+                    Math.min(1, (clientX - rect.left) / rect.width),
+                  );
+                  const raw = Math.round(40 + ratio * 59);
+                  return Math.max(minTotal, Math.min(99, raw));
+                };
+
+                const handleSliderPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore if pointer capture is unavailable
+                  }
+                  setInputValues((prev) => {
+                    if (prev[stat.key] === undefined) return prev;
+                    const next = { ...prev };
+                    delete next[stat.key];
+                    return next;
+                  });
+                  const nextTotal = computeValueFromClientX(
+                    e.currentTarget,
+                    e.clientX,
+                  );
+                  draggingStatRef.current = {
+                    key: stat.key,
+                    total: nextTotal,
+                    bonus: stat.bonus,
+                  };
+                  setDraggingStat({ key: stat.key, total: nextTotal });
+                };
+
+                const handleSliderPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+                  if (draggingStatRef.current?.key !== stat.key) return;
+                  e.preventDefault();
+                  const nextTotal = computeValueFromClientX(
+                    e.currentTarget,
+                    e.clientX,
+                  );
+                  if (nextTotal !== draggingStatRef.current.total) {
+                    draggingStatRef.current = {
+                      key: stat.key,
+                      total: nextTotal,
+                      bonus: stat.bonus,
+                    };
+                    setDraggingStat({ key: stat.key, total: nextTotal });
+                  }
+                };
+
+                const finishSliderDrag = (e: PointerEvent<HTMLDivElement>) => {
+                  const active = draggingStatRef.current;
+                  if (!active || active.key !== stat.key) return;
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {
+                    // Ignore release errors
+                  }
+                  draggingStatRef.current = null;
+                  setDraggingStat(null);
+                  updateStatTotal(active.key, active.total, active.bonus);
+                };
 
                 return (
                   <div key={stat.key} className="space-y-1">
@@ -1362,7 +1499,7 @@ export function PlayerProfileSheet({
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-[10px] font-mono text-light-on-surface-variant tabular-nums">
-                          基础 {stat.base}
+                          基础 {effectiveBase}
                         </span>
                         <input
                           type="text"
@@ -1370,12 +1507,12 @@ export function PlayerProfileSheet({
                           pattern="[0-9]*"
                           autoComplete="off"
                           maxLength={2}
-                          aria-label={`${stat.label}能力数值（范围 ${Math.min(99, 40 + stat.bonus)} 到 99）`}
+                          aria-label={`${stat.label}能力数值（范围 ${minTotal} 到 99）`}
                           value={displayValue}
                           onFocus={(e) => {
                             setInputValues((prev) => ({
                               ...prev,
-                              [stat.key]: String(stat.total),
+                              [stat.key]: String(effectiveTotal),
                             }));
                             selectAllOnFocus(e);
                           }}
@@ -1403,11 +1540,42 @@ export function PlayerProfileSheet({
                       </div>
                     </div>
 
-                    {/* Custom Tactile PES Slider Track */}
-                    <div className="relative h-6 flex items-center select-none touch-pan-y">
-                      <div className="w-full h-2 rounded-full bg-[#EEF2F6] overflow-hidden">
+                    {/* Pointer-Captured Tactile PES Slider Track (Mobile-Safe, Zero Snap-Back) */}
+                    <div
+                      role="slider"
+                      tabIndex={0}
+                      aria-label={`拖动调整${stat.label}能力值`}
+                      aria-valuemin={minTotal}
+                      aria-valuemax={99}
+                      aria-valuenow={effectiveTotal}
+                      onPointerDown={handleSliderPointerDown}
+                      onPointerMove={handleSliderPointerMove}
+                      onPointerUp={finishSliderDrag}
+                      onPointerCancel={finishSliderDrag}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          updateStatTotal(
+                            stat.key,
+                            Math.max(minTotal, effectiveTotal - 1),
+                            stat.bonus,
+                          );
+                        } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          updateStatTotal(
+                            stat.key,
+                            Math.min(99, effectiveTotal + 1),
+                            stat.bonus,
+                          );
+                        }
+                      }}
+                      className="relative h-8 flex items-center select-none touch-none cursor-pointer focus:outline-none"
+                    >
+                      <div className="w-full h-2.5 rounded-full bg-[#EEF2F6] overflow-hidden pointer-events-none">
                         <div
-                          className={`h-full rounded-full transition-colors duration-150 ${palette.bar}`}
+                          className={`h-full rounded-full ${
+                            isDraggingThis ? '' : 'transition-colors duration-150'
+                          } ${palette.bar}`}
                           style={{ width: `${thumbPercent}%` }}
                         />
                       </div>
@@ -1415,35 +1583,15 @@ export function PlayerProfileSheet({
                       {/* Visible Slider Thumb */}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[18px] h-[18px] rounded-full bg-white shadow-[0_1px_4px_rgba(15,28,52,0.28)] border-[2.5px] transition-colors duration-150"
+                        className={`pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 rounded-full bg-white shadow-[0_1px_5px_rgba(15,28,52,0.3)] border-[2.5px] ${
+                          isDraggingThis
+                            ? 'w-[22px] h-[22px] scale-105'
+                            : 'w-[20px] h-[20px] transition-transform duration-100'
+                        }`}
                         style={{
-                          left: `clamp(9px, ${thumbPercent}%, calc(100% - 9px))`,
+                          left: `clamp(10px, ${thumbPercent}%, calc(100% - 10px))`,
                           borderColor: palette.hex,
                         }}
-                      />
-
-                      {/* Native Accessible Range Input Overlay */}
-                      <input
-                        type="range"
-                        min={40}
-                        max={99}
-                        step={1}
-                        aria-label={`拖动调整${stat.label}能力值`}
-                        value={stat.total}
-                        onChange={(e) => {
-                          setInputValues((prev) => {
-                            if (prev[stat.key] === undefined) return prev;
-                            const next = { ...prev };
-                            delete next[stat.key];
-                            return next;
-                          });
-                          updateStatTotal(
-                            stat.key,
-                            Number(e.target.value),
-                            stat.bonus,
-                          );
-                        }}
-                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
                       />
                     </div>
 
@@ -1562,11 +1710,18 @@ export function PlayerProfileSheet({
                             disabled={syncStatus === 'syncing'}
                             onClick={() => {
                               setCloudNotice(null);
-                              void onForceCloudSync().then(() => {
-                                setCloudNotice({
-                                  tone: 'ok',
-                                  text: '已将最新 U10→U12 成长档案与头像同步至 Google 云端！',
-                                });
+                              void onForceCloudSync().then((ok) => {
+                                setCloudNotice(
+                                  ok
+                                    ? {
+                                        tone: 'ok',
+                                        text: '已将最新 U10→U12 成长档案与头像同步至 Google 云端！',
+                                      }
+                                    : {
+                                        tone: 'err',
+                                        text: '同步未完成，请查看上方提示或检查网络后重试。',
+                                      },
+                                );
                               });
                             }}
                             className="min-h-[40px] rounded-xl bg-[#12803E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"

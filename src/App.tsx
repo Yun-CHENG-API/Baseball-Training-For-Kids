@@ -95,11 +95,32 @@ import {
 } from './components/TrainingInsightsSheets';
 
 const STORAGE_KEY = 'diamond_club_state_v1';
+const CLOUD_DIRTY_KEY = 'diamond_club_cloud_dirty_v1';
 const RULES_PROGRESS_KEY = 'diamond_club_rules_progress_v1';
 const AVATAR_STORAGE_KEY = 'diamond_club_avatar_v1';
 const ICLOUD_BACKUP_KEY = 'diamond_club_icloud_backup_v1';
 const ICLOUD_DISMISS_KEY = 'diamond_club_icloud_dismiss_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+function loadCloudDirtyFlag(): boolean {
+  try {
+    return window.localStorage.getItem(CLOUD_DIRTY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveCloudDirtyFlag(dirty: boolean): void {
+  try {
+    if (dirty) {
+      window.localStorage.setItem(CLOUD_DIRTY_KEY, '1');
+    } else {
+      window.localStorage.removeItem(CLOUD_DIRTY_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function loadSavedAvatar(): string | null {
   try {
@@ -225,7 +246,8 @@ function loadSavedState(): SavedAppState | null {
 }
 
 export default function App() {
-  const saved = loadSavedState();
+  const [initialSaved] = useState<SavedAppState | null>(() => loadSavedState());
+  const saved = initialSaved;
   const initialTodayKey = toLocalDateKey();
 
   const [currentView, setCurrentView] = useState<AppView>('hub');
@@ -393,11 +415,40 @@ export default function App() {
 
   const cloudDocExistsRef = useRef(false);
   const hasSeededCloudRef = useRef(false);
-  const isApplyingRemoteRef = useRef(false);
   const lastSyncedCloudJsonRef = useRef<string | null>(null);
+  const lastSyncedServerTimeRef = useRef<number>(0);
+  const hasInitialHydratedRef = useRef(false);
+  const hasPendingLocalCloudWriteRef = useRef(false);
+  const cloudDirtyRef = useRef<boolean>(loadCloudDirtyFlag());
+  const lastLocalMutationAtRef = useRef(0);
+  const cloudSyncTimerRef = useRef<number | null>(null);
   const hasLoadedCloudAvatarRef = useRef(false);
   const avatarUrlRef = useRef<string | null>(avatarUrl);
   avatarUrlRef.current = avatarUrl;
+  const authUserRef = useRef<User | null>(authUser);
+  authUserRef.current = authUser;
+
+  const setCloudDirty = useCallback((dirty: boolean) => {
+    cloudDirtyRef.current = dirty;
+    saveCloudDirtyFlag(dirty);
+  }, []);
+
+  const persistStateToLocalStorage = useCallback(
+    (payload: SyncableTrainingPayload) => {
+      try {
+        window.localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...payload,
+            lastActiveDateKey: toLocalDateKey(),
+          }),
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [],
+  );
 
   const buildCurrentSyncPayload = useCallback((): SyncableTrainingPayload => {
     return sanitizeTrainingPayloadForCloud({
@@ -443,33 +494,9 @@ export default function App() {
   latestPayloadRef.current = buildCurrentSyncPayload();
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          playerProfile,
-          drills,
-          rules,
-          sessions,
-          formFindings,
-          pitchLogs,
-          checkIns,
-          statSnapshots,
-          followedStarIds,
-          customMlbStars,
-          lastActiveDateKey: toLocalDateKey(),
-          savedProIds,
-          proBreakdowns,
-          lastProSyncAt,
-          syncIntervalDays,
-          syncGeneration,
-          hasUnreadHighlights,
-        }),
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    persistStateToLocalStorage(latestPayloadRef.current);
   }, [
+    persistStateToLocalStorage,
     playerProfile,
     drills,
     rules,
@@ -546,16 +573,91 @@ export default function App() {
     }
   }, [rulesMeta]);
 
+  const pushPayloadToFirestore = useCallback(
+    async (
+      uid: string,
+      payloadToWrite: SyncableTrainingPayload,
+      mode: 'create' | 'update',
+    ): Promise<boolean> => {
+      const docPath = `users/${uid}`;
+      const userDocRef = doc(db, 'users', uid);
+      const serialized = JSON.stringify(payloadToWrite);
+
+      hasPendingLocalCloudWriteRef.current = true;
+      lastLocalMutationAtRef.current = Date.now();
+      setCloudSyncStatus('syncing');
+
+      try {
+        if (mode === 'update') {
+          await updateDoc(userDocRef, {
+            ...payloadToWrite,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(userDocRef, {
+            ...payloadToWrite,
+            ownerId: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          cloudDocExistsRef.current = true;
+        }
+
+        lastSyncedCloudJsonRef.current = serialized;
+        lastLocalMutationAtRef.current = Date.now();
+        hasInitialHydratedRef.current = true;
+        if (JSON.stringify(latestPayloadRef.current) === serialized) {
+          hasPendingLocalCloudWriteRef.current = false;
+          setCloudDirty(false);
+        }
+        setCloudSyncStatus('synced');
+        setLastCloudSyncAt(Date.now());
+        setCloudSyncError(null);
+        return true;
+      } catch (err) {
+        // Keep cloudDirtyRef = true so Firestore's rollback snapshot NEVER overwrites newer local edits
+        hasPendingLocalCloudWriteRef.current = false;
+        const code =
+          typeof (err as { code?: unknown })?.code === 'string'
+            ? (err as { code: string }).code
+            : '';
+        try {
+          handleFirestoreError(
+            err,
+            mode === 'update' ? OperationType.UPDATE : OperationType.CREATE,
+            docPath,
+          );
+        } catch {
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            code
+              ? `云端保存未完成（${code}），您的修改已安全保留在本机，可稍后点「立即同步」。`
+              : '自动保存至云端失败，您的修改已安全保留在本机，可稍后点「立即同步」。',
+          );
+        }
+        return false;
+      }
+    },
+    [setCloudDirty],
+  );
+
   // Listen to Firebase Auth status
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
       if (!user) {
+        if (cloudSyncTimerRef.current !== null) {
+          window.clearTimeout(cloudSyncTimerRef.current);
+          cloudSyncTimerRef.current = null;
+        }
         cloudDocExistsRef.current = false;
         hasSeededCloudRef.current = false;
+        hasInitialHydratedRef.current = false;
+        hasPendingLocalCloudWriteRef.current = false;
         hasLoadedCloudAvatarRef.current = false;
         lastSyncedCloudJsonRef.current = null;
+        lastSyncedServerTimeRef.current = 0;
         setCloudSyncStatus('offline');
         setCloudSyncError(null);
       }
@@ -573,8 +675,11 @@ export default function App() {
 
     cloudDocExistsRef.current = false;
     hasSeededCloudRef.current = false;
+    hasInitialHydratedRef.current = false;
+    hasPendingLocalCloudWriteRef.current = false;
     hasLoadedCloudAvatarRef.current = false;
     lastSyncedCloudJsonRef.current = null;
+    lastSyncedServerTimeRef.current = 0;
     setCloudSyncStatus('connecting');
     setCloudSyncError(null);
 
@@ -609,103 +714,145 @@ export default function App() {
       userDocRef,
       (snapshot) => {
         if (snapshot.exists()) {
+          const isFirstDocSighting = !cloudDocExistsRef.current;
           cloudDocExistsRef.current = true;
-          setCloudSyncStatus('synced');
-          setCloudSyncError(null);
-          setLastCloudSyncAt(Date.now());
           syncCloudAvatarOnce();
 
+          // Never let a local optimistic echo overwrite React state
           if (snapshot.metadata.hasPendingWrites) {
             return;
           }
 
-          const remote = snapshot.data() as Partial<SyncableTrainingPayload>;
-          isApplyingRemoteRef.current = true;
+          // If there are unsynced local edits (e.g. edited before reconnect or previous write failed),
+          // push local edits UP instead of letting older cloud data overwrite them!
+          if (cloudDirtyRef.current || hasPendingLocalCloudWriteRef.current) {
+            if (isFirstDocSighting && !hasPendingLocalCloudWriteRef.current) {
+              void pushPayloadToFirestore(uid, latestPayloadRef.current, 'update');
+            }
+            return;
+          }
 
-          if (remote.playerProfile) {
-            setPlayerProfile(sanitizePlayerProfile(remote.playerProfile));
-          }
-          if (Array.isArray(remote.drills)) {
-            setDrills(remote.drills);
-          }
-          if (Array.isArray(remote.rules) && remote.rules.length > 0) {
-            setRules(hydrateRuleDiagrams(remote.rules));
-          }
-          if (Array.isArray(remote.sessions)) {
-            setSessions(remote.sessions);
-          }
-          if (Array.isArray(remote.formFindings) && remote.formFindings.length > 0) {
-            setFormFindings(remote.formFindings);
-          }
-          if (Array.isArray(remote.pitchLogs)) {
-            setPitchLogs(remote.pitchLogs);
-          }
-          if (Array.isArray(remote.checkIns)) {
-            setCheckIns(remote.checkIns);
-          }
-          if (Array.isArray(remote.statSnapshots)) {
-            setStatSnapshots(remote.statSnapshots);
-          }
-          if (Array.isArray(remote.followedStarIds)) {
-            setFollowedStarIds(remote.followedStarIds);
-          }
-          if (Array.isArray(remote.customMlbStars)) {
-            setCustomMlbStars(remote.customMlbStars);
-          }
-          if (Array.isArray(remote.savedProIds)) {
-            setSavedProIds(remote.savedProIds);
-          }
-          if (Array.isArray(remote.proBreakdowns) && remote.proBreakdowns.length > 0) {
-            setProBreakdowns(remote.proBreakdowns);
-          }
-          if (typeof remote.lastProSyncAt === 'number') {
-            setLastProSyncAt(remote.lastProSyncAt);
-          }
+          // Guard against stale server echoes right after a local mutation
+          const rawData = snapshot.data() as Partial<SyncableTrainingPayload> & {
+            updatedAt?: { toMillis?: () => number };
+          };
+          const remoteUpdatedMs =
+            typeof rawData.updatedAt?.toMillis === 'function'
+              ? rawData.updatedAt.toMillis()
+              : 0;
+
           if (
-            remote.syncIntervalDays === 0 ||
-            remote.syncIntervalDays === 7 ||
-            remote.syncIntervalDays === 14
+            hasInitialHydratedRef.current &&
+            (Date.now() - lastLocalMutationAtRef.current < 8000 ||
+              (remoteUpdatedMs > 0 &&
+                remoteUpdatedMs <= lastSyncedServerTimeRef.current))
           ) {
-            setSyncIntervalDays(remote.syncIntervalDays);
-          }
-          if (typeof remote.syncGeneration === 'number') {
-            setSyncGeneration(remote.syncGeneration);
-          }
-          if (typeof remote.hasUnreadHighlights === 'boolean') {
-            setHasUnreadHighlights(remote.hasUnreadHighlights);
+            return;
           }
 
-          window.setTimeout(() => {
-            lastSyncedCloudJsonRef.current = JSON.stringify(latestPayloadRef.current);
-            isApplyingRemoteRef.current = false;
-          }, 0);
+          if (remoteUpdatedMs > 0) {
+            lastSyncedServerTimeRef.current = remoteUpdatedMs;
+          }
+
+          hasInitialHydratedRef.current = true;
+          setCloudSyncError(null);
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(Date.now());
+
+          const cur = latestPayloadRef.current;
+          const nextPayload = sanitizeTrainingPayloadForCloud({
+            playerProfile: rawData.playerProfile
+              ? sanitizePlayerProfile(rawData.playerProfile)
+              : cur.playerProfile,
+            drills: Array.isArray(rawData.drills) ? rawData.drills : cur.drills,
+            rules:
+              Array.isArray(rawData.rules) && rawData.rules.length > 0
+                ? hydrateRuleDiagrams(rawData.rules)
+                : cur.rules,
+            sessions: Array.isArray(rawData.sessions)
+              ? rawData.sessions
+              : cur.sessions,
+            formFindings:
+              Array.isArray(rawData.formFindings) && rawData.formFindings.length > 0
+                ? rawData.formFindings
+                : cur.formFindings,
+            pitchLogs: Array.isArray(rawData.pitchLogs)
+              ? rawData.pitchLogs
+              : cur.pitchLogs,
+            checkIns: Array.isArray(rawData.checkIns)
+              ? rawData.checkIns
+              : cur.checkIns,
+            statSnapshots: Array.isArray(rawData.statSnapshots)
+              ? rawData.statSnapshots
+              : cur.statSnapshots,
+            followedStarIds: Array.isArray(rawData.followedStarIds)
+              ? rawData.followedStarIds
+              : cur.followedStarIds,
+            customMlbStars: Array.isArray(rawData.customMlbStars)
+              ? rawData.customMlbStars
+              : cur.customMlbStars,
+            savedProIds: Array.isArray(rawData.savedProIds)
+              ? rawData.savedProIds
+              : cur.savedProIds,
+            proBreakdowns:
+              Array.isArray(rawData.proBreakdowns) &&
+              rawData.proBreakdowns.length > 0
+                ? rawData.proBreakdowns
+                : cur.proBreakdowns,
+            lastProSyncAt:
+              typeof rawData.lastProSyncAt === 'number'
+                ? rawData.lastProSyncAt
+                : cur.lastProSyncAt,
+            syncIntervalDays:
+              rawData.syncIntervalDays === 0 ||
+              rawData.syncIntervalDays === 7 ||
+              rawData.syncIntervalDays === 14
+                ? rawData.syncIntervalDays
+                : cur.syncIntervalDays,
+            syncGeneration:
+              typeof rawData.syncGeneration === 'number'
+                ? rawData.syncGeneration
+                : cur.syncGeneration,
+            hasUnreadHighlights:
+              typeof rawData.hasUnreadHighlights === 'boolean'
+                ? rawData.hasUnreadHighlights
+                : cur.hasUnreadHighlights,
+          });
+
+          // Record synced snapshot JSON synchronously BEFORE applying React state so the sync effect knows it's clean
+          const nextSerialized = JSON.stringify(nextPayload);
+          lastSyncedCloudJsonRef.current = nextSerialized;
+          latestPayloadRef.current = nextPayload;
+          setCloudDirty(false);
+          persistStateToLocalStorage(nextPayload);
+
+          setPlayerProfile(nextPayload.playerProfile);
+          setDrills(nextPayload.drills);
+          setRules(nextPayload.rules);
+          setSessions(nextPayload.sessions);
+          setFormFindings(nextPayload.formFindings);
+          setPitchLogs(nextPayload.pitchLogs);
+          setCheckIns(nextPayload.checkIns);
+          setStatSnapshots(nextPayload.statSnapshots);
+          setFollowedStarIds(nextPayload.followedStarIds);
+          setCustomMlbStars(nextPayload.customMlbStars);
+          setSavedProIds(nextPayload.savedProIds);
+          setProBreakdowns(nextPayload.proBreakdowns);
+          setLastProSyncAt(nextPayload.lastProSyncAt);
+          setSyncIntervalDays(nextPayload.syncIntervalDays);
+          setSyncGeneration(nextPayload.syncGeneration);
+          setHasUnreadHighlights(nextPayload.hasUnreadHighlights);
         } else if (!hasSeededCloudRef.current) {
           hasSeededCloudRef.current = true;
-          setCloudSyncStatus('syncing');
-          const initialPayload = latestPayloadRef.current;
-
-          void setDoc(userDocRef, {
-            ...initialPayload,
-            ownerId: uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          })
-            .then(() => {
-              cloudDocExistsRef.current = true;
-              lastSyncedCloudJsonRef.current = JSON.stringify(initialPayload);
-              setCloudSyncStatus('synced');
-              setLastCloudSyncAt(Date.now());
-              setCloudSyncError(null);
+          void pushPayloadToFirestore(
+            uid,
+            latestPayloadRef.current,
+            'create',
+          ).then((ok) => {
+            if (ok) {
               syncCloudAvatarOnce();
-            })
-            .catch((err) => {
-              try {
-                handleFirestoreError(err, OperationType.CREATE, docPath);
-              } catch {
-                setCloudSyncStatus('error');
-                setCloudSyncError('首次上传云端档案失败，请点击「立即同步」重试。');
-              }
-            });
+            }
+          });
         }
       },
       (err) => {
@@ -719,48 +866,57 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [authUser, persistLocalAvatar, saveAvatarToFirestore]);
+  }, [
+    authUser,
+    persistLocalAvatar,
+    persistStateToLocalStorage,
+    pushPayloadToFirestore,
+    saveAvatarToFirestore,
+    setCloudDirty,
+  ]);
 
   // Debounced auto-sync local state changes to Firestore (with no-op deduplication)
   useEffect(() => {
-    if (!authUser || !cloudDocExistsRef.current || isApplyingRemoteRef.current) {
+    if (!authUser || !cloudDocExistsRef.current) {
       return;
     }
 
+    const currentSerialized = JSON.stringify(latestPayloadRef.current);
+    if (currentSerialized === lastSyncedCloudJsonRef.current) {
+      return;
+    }
+
+    setCloudDirty(true);
+    hasPendingLocalCloudWriteRef.current = true;
+    lastLocalMutationAtRef.current = Date.now();
+
     const uid = authUser.uid;
-    const docPath = `users/${uid}`;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+    }
     const timer = window.setTimeout(() => {
-      if (isApplyingRemoteRef.current) return;
+      cloudSyncTimerRef.current = null;
       const payload = latestPayloadRef.current;
       const serialized = JSON.stringify(payload);
       if (serialized === lastSyncedCloudJsonRef.current) {
+        hasPendingLocalCloudWriteRef.current = false;
+        setCloudDirty(false);
         return;
       }
+      void pushPayloadToFirestore(uid, payload, 'update');
+    }, 900);
+    cloudSyncTimerRef.current = timer;
 
-      setCloudSyncStatus('syncing');
-      void updateDoc(doc(db, 'users', uid), {
-        ...payload,
-        updatedAt: serverTimestamp(),
-      })
-        .then(() => {
-          lastSyncedCloudJsonRef.current = serialized;
-          setCloudSyncStatus('synced');
-          setLastCloudSyncAt(Date.now());
-          setCloudSyncError(null);
-        })
-        .catch((err) => {
-          try {
-            handleFirestoreError(err, OperationType.UPDATE, docPath);
-          } catch {
-            setCloudSyncStatus('error');
-            setCloudSyncError('自动保存至云端失败，本地记录已安全保留。');
-          }
-        });
-    }, 1200);
-
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (cloudSyncTimerRef.current === timer) {
+        cloudSyncTimerRef.current = null;
+      }
+    };
   }, [
     authUser,
+    pushPayloadToFirestore,
+    setCloudDirty,
     playerProfile,
     drills,
     rules,
@@ -778,6 +934,54 @@ export default function App() {
     syncGeneration,
     hasUnreadHighlights,
   ]);
+
+  // Flush any pending cloud sync immediately when iOS PWA moves to background or closes
+  useEffect(() => {
+    const flushPendingOnHide = () => {
+      if (document.visibilityState === 'hidden') {
+        const uid = authUserRef.current?.uid;
+        if (uid && cloudDocExistsRef.current && cloudDirtyRef.current) {
+          if (cloudSyncTimerRef.current !== null) {
+            window.clearTimeout(cloudSyncTimerRef.current);
+            cloudSyncTimerRef.current = null;
+          }
+          void pushPayloadToFirestore(uid, latestPayloadRef.current, 'update');
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', flushPendingOnHide);
+    return () => document.removeEventListener('visibilitychange', flushPendingOnHide);
+  }, [pushPayloadToFirestore]);
+
+  const handleUpdatePlayerProfile = useCallback(
+    (next: PlayerProfile) => {
+      const sanitized = sanitizePlayerProfile(next);
+      const nextPayload = sanitizeTrainingPayloadForCloud({
+        ...latestPayloadRef.current,
+        playerProfile: sanitized,
+      });
+
+      // Persist locally synchronously & mark dirty immediately so no stale cloud snapshot can overwrite
+      latestPayloadRef.current = nextPayload;
+      persistStateToLocalStorage(nextPayload);
+      lastLocalMutationAtRef.current = Date.now();
+      setCloudDirty(true);
+      setPlayerProfile(sanitized);
+
+      const uid = authUserRef.current?.uid;
+      if (uid) {
+        hasPendingLocalCloudWriteRef.current = true;
+        if (cloudSyncTimerRef.current !== null) {
+          window.clearTimeout(cloudSyncTimerRef.current);
+          cloudSyncTimerRef.current = null;
+        }
+        if (cloudDocExistsRef.current) {
+          void pushPayloadToFirestore(uid, nextPayload, 'update');
+        }
+      }
+    },
+    [persistStateToLocalStorage, pushPayloadToFirestore, setCloudDirty],
+  );
 
   const handleSignInGoogle = useCallback(async () => {
     setCloudSyncError(null);
@@ -832,56 +1036,34 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     setCloudSyncError(null);
     try {
+      setCloudDirty(false);
       await signOutUser();
     } catch {
       setCloudSyncError('退出登录失败，请稍后重试。');
     }
-  }, []);
+  }, [setCloudDirty]);
 
-  const handleForceCloudSync = useCallback(async () => {
-    if (!authUser) return;
+  const handleForceCloudSync = useCallback(async (): Promise<boolean> => {
+    if (!authUser) return false;
     const uid = authUser.uid;
-    const docPath = `users/${uid}`;
-    const userDocRef = doc(db, 'users', uid);
     const payload = latestPayloadRef.current;
 
-    setCloudSyncStatus('syncing');
-    setCloudSyncError(null);
-
-    try {
-      if (cloudDocExistsRef.current) {
-        await updateDoc(userDocRef, {
-          ...payload,
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(userDocRef, {
-          ...payload,
-          ownerId: uid,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        cloudDocExistsRef.current = true;
-      }
-      lastSyncedCloudJsonRef.current = JSON.stringify(payload);
-      if (avatarUrlRef.current) {
-        await saveAvatarToFirestore(uid, avatarUrlRef.current);
-      }
-      setCloudSyncStatus('synced');
-      setLastCloudSyncAt(Date.now());
-    } catch (err) {
-      try {
-        handleFirestoreError(
-          err,
-          cloudDocExistsRef.current ? OperationType.UPDATE : OperationType.CREATE,
-          docPath,
-        );
-      } catch {
-        setCloudSyncStatus('error');
-        setCloudSyncError('手动同步失败，请稍后重试。');
-      }
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
     }
-  }, [authUser, saveAvatarToFirestore]);
+
+    setCloudSyncError(null);
+    const ok = await pushPayloadToFirestore(
+      uid,
+      payload,
+      cloudDocExistsRef.current ? 'update' : 'create',
+    );
+    if (ok && avatarUrlRef.current) {
+      await saveAvatarToFirestore(uid, avatarUrlRef.current);
+    }
+    return ok;
+  }, [authUser, pushPayloadToFirestore, saveAvatarToFirestore]);
 
   const handleSyncProVideos = useCallback(
     async (options?: { force?: boolean; silent?: boolean }) => {
@@ -1364,6 +1546,8 @@ export default function App() {
       if (options?.fromOneDrive) {
         skipNextOneDriveAutoSyncRef.current = true;
       }
+      lastLocalMutationAtRef.current = Date.now();
+      setCloudDirty(true);
       if (parsed.playerProfile) {
         setPlayerProfile(sanitizePlayerProfile(parsed.playerProfile));
       }
@@ -1390,7 +1574,7 @@ export default function App() {
         message: `已成功恢复 ${parsed.checkIns?.length ?? 0} 天打卡记录、${parsed.sessions?.length ?? 0} 条视频分析与 ${parsed.statSnapshots?.length ?? 0} 份能力快照！`,
       };
     },
-    [handleUpdateAvatar],
+    [handleUpdateAvatar, setCloudDirty],
   );
 
   const handleExportJsonBackup = useCallback(() => {
@@ -1802,7 +1986,7 @@ export default function App() {
         avatarUrl={avatarUrl}
         onUpdateAvatar={handleUpdateAvatar}
         ratings={playerRatings}
-        onUpdateProfile={(next) => setPlayerProfile(sanitizePlayerProfile(next))}
+        onUpdateProfile={handleUpdatePlayerProfile}
         oneDrive={oneDrive}
         onConnectOneDrive={handleConnectOneDrive}
         onBackupOneDriveNow={handleBackupOneDriveNow}
