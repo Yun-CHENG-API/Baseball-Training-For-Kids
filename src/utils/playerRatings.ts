@@ -4,11 +4,13 @@ import type {
   ComputedStatItem,
   DailyDrill,
   FormFinding,
+  MlbStarProfile,
   PitchLogEntry,
   PlayerBaseStats,
   PlayerProfile,
   ProBreakdown,
   RecordedSession,
+  StatSnapshot,
   SyncIntervalDays,
   TrainingCheckIn,
 } from '../types';
@@ -372,6 +374,9 @@ export interface SyncableTrainingPayload {
   formFindings: FormFinding[];
   pitchLogs: PitchLogEntry[];
   checkIns: TrainingCheckIn[];
+  statSnapshots: StatSnapshot[];
+  followedStarIds: string[];
+  customMlbStars: MlbStarProfile[];
   savedProIds: string[];
   proBreakdowns: ProBreakdown[];
   lastProSyncAt: number;
@@ -394,12 +399,27 @@ export function sanitizeTrainingPayloadForCloud(
     playerProfile: sanitizePlayerProfile(payload.playerProfile),
     drills: Array.isArray(payload.drills) ? payload.drills.slice(0, 30) : [],
     rules: Array.isArray(payload.rules) ? payload.rules.slice(0, 20) : [],
-    sessions: Array.isArray(payload.sessions) ? payload.sessions.slice(0, 30) : [],
+    sessions: Array.isArray(payload.sessions) ? payload.sessions.slice(0, 120) : [],
     formFindings: Array.isArray(payload.formFindings)
       ? payload.formFindings.slice(0, 20)
       : [],
-    pitchLogs: Array.isArray(payload.pitchLogs) ? payload.pitchLogs.slice(0, 60) : [],
-    checkIns: Array.isArray(payload.checkIns) ? payload.checkIns.slice(-90) : [],
+    pitchLogs: Array.isArray(payload.pitchLogs)
+      ? payload.pitchLogs.slice(0, 400)
+      : [],
+    checkIns: Array.isArray(payload.checkIns)
+      ? payload.checkIns.slice(-1200)
+      : [],
+    statSnapshots: Array.isArray(payload.statSnapshots)
+      ? payload.statSnapshots.slice(0, 60)
+      : [],
+    followedStarIds: Array.isArray(payload.followedStarIds)
+      ? payload.followedStarIds
+          .filter((id): id is string => typeof id === 'string' && id.length <= 128)
+          .slice(0, 40)
+      : [],
+    customMlbStars: Array.isArray(payload.customMlbStars)
+      ? payload.customMlbStars.slice(0, 30)
+      : [],
     savedProIds: Array.isArray(payload.savedProIds)
       ? payload.savedProIds
           .filter((id): id is string => typeof id === 'string' && id.length <= 128)

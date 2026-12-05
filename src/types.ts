@@ -294,3 +294,21 @@ export interface ComputedPlayerRatings {
 }
 
 export type CloudSyncStatus = 'offline' | 'connecting' | 'synced' | 'syncing' | 'error';
+
+export interface OneDriveAccount {
+  id: string;
+  displayName: string;
+  email: string;
+}
+
+export interface OneDriveSyncState {
+  configured: boolean;
+  connected: boolean;
+  redirectUri: string;
+  account: OneDriveAccount | null;
+  status: 'idle' | 'connecting' | 'syncing' | 'synced' | 'error';
+  lastBackupAt: number | null;
+  lastBackupSize: number | null;
+  error: string | null;
+}
+

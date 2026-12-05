@@ -8,12 +8,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Copy,
   Download,
   FileSpreadsheet,
   FileText,
   Flag,
   Flame,
+  Share,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -23,9 +25,11 @@ import {
 } from 'lucide-react';
 import type {
   BaseballRule,
+  CloudSyncStatus,
   ComputedPlayerRatings,
   DailyDrill,
   FormFinding,
+  OneDriveSyncState,
   PitchLogEntry,
   PlayerProfile,
   RecordedSession,
@@ -112,6 +116,15 @@ interface TrainingCalendarSheetProps {
   sessions: RecordedSession[];
   statSnapshots: StatSnapshot[];
   savedProCount: number;
+  googleConnected?: boolean;
+  googleSyncStatus?: CloudSyncStatus;
+  lastGoogleSyncAt?: number | null;
+  onForceGoogleSync?: () => Promise<void>;
+  oneDrive?: OneDriveSyncState;
+  lastIcloudBackupAt?: number | null;
+  onBackupToICloud?: () => Promise<{ ok: boolean; message: string }>;
+  onBackupOneDriveNow?: () => Promise<{ ok: boolean; message: string }>;
+  onOpenCloudSettings?: () => void;
   onSaveStatSnapshot: (input: { label: string; batSpec?: string; note?: string }) => void;
   onExportJsonBackup: () => void;
   onImportJsonBackup: (rawJson: string) => { ok: boolean; message: string };
@@ -131,6 +144,15 @@ export function TrainingCalendarSheet({
   sessions,
   statSnapshots,
   savedProCount,
+  googleConnected,
+  googleSyncStatus,
+  lastGoogleSyncAt,
+  onForceGoogleSync,
+  oneDrive,
+  lastIcloudBackupAt,
+  onBackupToICloud,
+  onBackupOneDriveNow,
+  onOpenCloudSettings,
   onSaveStatSnapshot,
   onExportJsonBackup,
   onImportJsonBackup,
@@ -931,16 +953,83 @@ export function TrainingCalendarSheet({
               )}
             </section>
 
-            {/* Local Multi-Year Data Backup & Restore */}
+            {/* Multi-Cloud (Google Real-Time Sync + iCloud Drive) & Local Backup */}
             <section className="rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant p-4 flex flex-col gap-3">
               <div className="flex flex-col gap-0.5">
                 <h3 className="font-title text-sm text-light-on-surface">
-                  本地档案永久备份与导出
+                  Google 实时同步与 iCloud 云盘备份
                 </h3>
                 <p className="text-xs text-light-on-surface-variant leading-relaxed">
-                  本地已取消 30/60/90 条截断限制，可保存多年完整数据。换手机前可一键导出 JSON 备份文件，或导出 CSV 表格发给教练。
+                  本地已保存 U10→U12 多年完整数据（含头像与能力快照）。开启 Google 账号可全自动实时同步，也可一键存入 iPhone 的 iCloud 云盘做双保险。
                 </p>
               </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (googleConnected && onForceGoogleSync) {
+                      await onForceGoogleSync();
+                      setBackupNotice({
+                        tone: 'ok',
+                        text: '已将最新 U10→U12 档案与头像同步至 Google 云端！',
+                      });
+                    } else if (oneDrive?.connected && onBackupOneDriveNow) {
+                      const res = await onBackupOneDriveNow();
+                      setBackupNotice({
+                        tone: res.ok ? 'ok' : 'err',
+                        text: res.message,
+                      });
+                    } else if (onOpenCloudSettings) {
+                      onClose();
+                      onOpenCloudSettings();
+                    }
+                  }}
+                  className={`min-h-[44px] px-3 py-2.5 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform ${
+                    googleConnected
+                      ? 'bg-[#12803E] text-white'
+                      : 'bg-[#1C2D4A] text-white'
+                  }`}
+                >
+                  <Cloud className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    {googleConnected
+                      ? googleSyncStatus === 'syncing'
+                        ? 'Google 同步中...'
+                        : '立即同步 Google'
+                      : '绑定 Google 自动同步'}
+                  </span>
+                </button>
+
+                {onBackupToICloud ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await onBackupToICloud();
+                      setBackupNotice({
+                        tone: res.ok ? 'ok' : 'err',
+                        text: res.message,
+                      });
+                    }}
+                    className="min-h-[44px] px-3 py-2.5 rounded-xl bg-light-primary text-light-on-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  >
+                    <Share className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>存入 iCloud 云盘</span>
+                  </button>
+                ) : null}
+              </div>
+
+              {lastGoogleSyncAt || lastIcloudBackupAt ? (
+                <p className="text-[11px] font-mono text-light-on-surface-variant tabular-nums">
+                  {lastGoogleSyncAt
+                    ? `Google 上次同步：${new Date(lastGoogleSyncAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                    : ''}
+                  {lastGoogleSyncAt && lastIcloudBackupAt ? ' · ' : ''}
+                  {lastIcloudBackupAt
+                    ? `iCloud 上次备份：${new Date(lastIcloudBackupAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+                    : ''}
+                </p>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -952,18 +1041,18 @@ export function TrainingCalendarSheet({
                       text: '完整成长档案 JSON 已下载，请妥善保存到手机文件或网盘。',
                     });
                   }}
-                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-light-primary text-light-on-primary text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  className="min-h-[40px] px-3 py-2 rounded-xl bg-light-surface-container text-light-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
                 >
-                  <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>导出完整备份</span>
+                  <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>下载 JSON 文件</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleExportCsv}
-                  className="min-h-[44px] px-3 py-2.5 rounded-xl bg-light-surface-container text-light-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
+                  className="min-h-[40px] px-3 py-2 rounded-xl bg-light-surface-container text-light-on-surface text-xs font-medium inline-flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
                 >
-                  <FileSpreadsheet className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>导出 CSV 表格</span>
                 </button>
               </div>
@@ -981,7 +1070,7 @@ export function TrainingCalendarSheet({
                 className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-dashed border-light-outline-variant text-xs font-medium text-light-on-surface-variant inline-flex items-center justify-center gap-1.5 active:bg-light-surface-container-low"
               >
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>从 JSON 备份文件恢复历史档案</span>
+                <span>从 iCloud 云盘或本地 JSON 文件恢复档案</span>
               </button>
 
               {backupNotice ? (

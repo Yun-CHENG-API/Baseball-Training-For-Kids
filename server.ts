@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import type { Request, Response } from 'express';
 import http from 'http';
@@ -346,11 +347,590 @@ function selectBalancedItems(
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
+  });
+
+  /* ------------------------------------------------------------------------ */
+  /* Microsoft OneDrive OAuth 2.0 (PKCE + State) & AppFolder Backup Endpoints */
+  /* ------------------------------------------------------------------------ */
+
+  const ONEDRIVE_COOKIE_NAME = 'dbc_onedrive_sid';
+  const ONEDRIVE_BACKUP_FILENAME = 'diamond-baseball-club-backup.json';
+  const ONEDRIVE_SCOPES = 'offline_access User.Read Files.ReadWrite.AppFolder';
+  const ALLOWED_MS_TENANTS = new Set(['common', 'consumers', 'organizations']);
+  const STATE_TTL_MS = 10 * 60 * 1000;
+  const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  interface PendingOneDriveState {
+    codeVerifier: string;
+    redirectUri: string;
+    createdAt: number;
+  }
+
+  interface OneDriveSessionRecord {
+    accessToken: string;
+    refreshToken?: string;
+    expiresAt: number;
+    account: {
+      id: string;
+      displayName: string;
+      email: string;
+    };
+    lastBackupAt?: number;
+    lastBackupSize?: number;
+    createdAt: number;
+  }
+
+  const pendingOAuthStates = new Map<string, PendingOneDriveState>();
+  const oneDriveSessions = new Map<string, OneDriveSessionRecord>();
+
+  function getOneDriveConfig() {
+    const clientId = (process.env.ONEDRIVE_CLIENT_ID ?? '').trim();
+    const clientSecret = (process.env.ONEDRIVE_CLIENT_SECRET ?? '').trim();
+    const rawTenant = (process.env.ONEDRIVE_TENANT ?? 'common').trim().toLowerCase();
+    const tenant = ALLOWED_MS_TENANTS.has(rawTenant) ? rawTenant : 'common';
+    return {
+      configured: Boolean(clientId && clientId !== 'MY_ONEDRIVE_CLIENT_ID'),
+      clientId,
+      clientSecret,
+      tenant,
+    };
+  }
+
+  function getOneDriveRedirectUri(req: Request): string {
+    const envAppUrl = (process.env.APP_URL ?? '').trim();
+    if (
+      envAppUrl &&
+      envAppUrl !== 'MY_APP_URL' &&
+      /^https?:\/\/[^/\s]+/i.test(envAppUrl)
+    ) {
+      return `${envAppUrl.replace(/\/+$/, '')}/auth/onedrive/callback`;
+    }
+    const renderUrl = (process.env.RENDER_EXTERNAL_URL ?? '').trim();
+    if (renderUrl && /^https?:\/\/[^/\s]+/i.test(renderUrl)) {
+      return `${renderUrl.replace(/\/+$/, '')}/auth/onedrive/callback`;
+    }
+    const proto = req.headers['x-forwarded-proto']?.toString().split(',')[0]?.trim() || req.protocol || 'https';
+    const host = req.headers['x-forwarded-host']?.toString().split(',')[0]?.trim() || req.get('host') || 'localhost:3000';
+    return `${proto}://${host}/auth/onedrive/callback`;
+  }
+
+  function pruneExpiredOneDriveMaps() {
+    const now = Date.now();
+    for (const [k, v] of pendingOAuthStates.entries()) {
+      if (now - v.createdAt > STATE_TTL_MS) pendingOAuthStates.delete(k);
+    }
+    for (const [k, v] of oneDriveSessions.entries()) {
+      if (now - v.createdAt > SESSION_TTL_MS) oneDriveSessions.delete(k);
+    }
+  }
+
+  function parseCookies(req: Request): Record<string, string> {
+    const raw = req.headers.cookie ?? '';
+    const out: Record<string, string> = {};
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const key = part.slice(0, idx).trim();
+      const val = part.slice(idx + 1).trim();
+      if (key) out[key] = decodeURIComponent(val);
+    }
+    return out;
+  }
+
+  function extractOneDriveSession(req: Request): {
+    token: string;
+    record: OneDriveSessionRecord;
+    viaBearer: boolean;
+  } | null {
+    pruneExpiredOneDriveMaps();
+    const authHeader = req.headers.authorization ?? '';
+    if (authHeader.startsWith('Bearer ')) {
+      const bearer = authHeader.slice(7).trim();
+      const rec = oneDriveSessions.get(bearer);
+      if (rec) return { token: bearer, record: rec, viaBearer: true };
+    }
+    const cookies = parseCookies(req);
+    const sid = cookies[ONEDRIVE_COOKIE_NAME];
+    if (sid) {
+      const rec = oneDriveSessions.get(sid);
+      if (rec) return { token: sid, record: rec, viaBearer: false };
+    }
+    return null;
+  }
+
+  function verifyMutationCsrf(req: Request, viaBearer: boolean): boolean {
+    if (viaBearer) return true;
+    const xrw = req.headers['x-requested-with'];
+    if (xrw === 'XMLHttpRequest') return true;
+    const origin = req.headers.origin;
+    const expectedHost = (
+      req.headers['x-forwarded-host']?.toString().split(',')[0]?.trim() ||
+      req.get('host') ||
+      ''
+    ).toLowerCase();
+    if (!origin || !expectedHost) return false;
+    try {
+      return new URL(origin).host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
+  }
+
+  function setOneDriveCookie(res: Response, sid: string) {
+    res.setHeader(
+      'Set-Cookie',
+      `${ONEDRIVE_COOKIE_NAME}=${encodeURIComponent(sid)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`,
+    );
+  }
+
+  function clearOneDriveCookie(res: Response) {
+    res.setHeader(
+      'Set-Cookie',
+      `${ONEDRIVE_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`,
+    );
+  }
+
+  async function ensureFreshOneDriveToken(
+    record: OneDriveSessionRecord,
+  ): Promise<string> {
+    if (record.accessToken && Date.now() < record.expiresAt - 90_000) {
+      return record.accessToken;
+    }
+    if (!record.refreshToken) {
+      throw new Error('ONEDRIVE_REAUTH_REQUIRED');
+    }
+    const cfg = getOneDriveConfig();
+    if (!cfg.configured) {
+      throw new Error('ONEDRIVE_NOT_CONFIGURED');
+    }
+    const tokenParams = new URLSearchParams({
+      client_id: cfg.clientId,
+      grant_type: 'refresh_token',
+      refresh_token: record.refreshToken,
+      scope: ONEDRIVE_SCOPES,
+    });
+    if (cfg.clientSecret) {
+      tokenParams.set('client_secret', cfg.clientSecret);
+    }
+    const tokenRes = await fetch(
+      `https://login.microsoftonline.com/${cfg.tenant}/oauth2/v2.0/token`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: tokenParams.toString(),
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    if (!tokenRes.ok) {
+      throw new Error('ONEDRIVE_REAUTH_REQUIRED');
+    }
+    const tokenJson = (await tokenRes.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    if (!tokenJson.access_token) {
+      throw new Error('ONEDRIVE_REAUTH_REQUIRED');
+    }
+    record.accessToken = tokenJson.access_token;
+    if (tokenJson.refresh_token) {
+      record.refreshToken = tokenJson.refresh_token;
+    }
+    record.expiresAt = Date.now() + Math.max(300, Number(tokenJson.expires_in) || 3600) * 1000;
+    return record.accessToken;
+  }
+
+  function safeScriptJson(value: unknown): string {
+    return JSON.stringify(value)
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026');
+  }
+
+  app.get('/api/onedrive/status', (req: Request, res: Response) => {
+    const cfg = getOneDriveConfig();
+    const redirectUri = getOneDriveRedirectUri(req);
+    const session = extractOneDriveSession(req);
+    res.json({
+      configured: cfg.configured,
+      connected: Boolean(session),
+      redirectUri,
+      account: session?.record.account ?? null,
+      lastBackupAt: session?.record.lastBackupAt ?? null,
+      lastBackupSize: session?.record.lastBackupSize ?? null,
+    });
+  });
+
+  app.get('/api/onedrive/auth-url', (req: Request, res: Response) => {
+    const cfg = getOneDriveConfig();
+    const redirectUri = getOneDriveRedirectUri(req);
+    if (!cfg.configured) {
+      res.status(503).json({
+        error: '尚未配置 ONEDRIVE_CLIENT_ID，请先在微软应用注册中心创建免费应用并填入环境变量。',
+        redirectUri,
+      });
+      return;
+    }
+
+    pruneExpiredOneDriveMaps();
+    const state = crypto.randomBytes(24).toString('base64url');
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+
+    pendingOAuthStates.set(state, {
+      codeVerifier,
+      redirectUri,
+      createdAt: Date.now(),
+    });
+
+    const params = new URLSearchParams({
+      client_id: cfg.clientId,
+      response_type: 'code',
+      redirect_uri: redirectUri,
+      response_mode: 'query',
+      scope: ONEDRIVE_SCOPES,
+      state,
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      prompt: 'select_account',
+    });
+
+    const url = `https://login.microsoftonline.com/${cfg.tenant}/oauth2/v2.0/authorize?${params.toString()}`;
+    res.json({ url, redirectUri });
+  });
+
+  const handleOneDriveCallback = async (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+
+    const renderCallbackPage = (
+      payload: Record<string, unknown>,
+      heading: string,
+      detail: string,
+    ) => {
+      res.send(`<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>OneDrive 授权</title></head>
+<body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#F6F8FA;color:#0F1C34;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;text-align:center;">
+  <div style="max-width:340px;background:#fff;border-radius:20px;padding:24px;box-shadow:0 8px 30px rgba(15,28,52,0.08);">
+    <h2 style="margin:0 0 8px;font-size:18px;">${heading}</h2>
+    <p style="margin:0;font-size:13px;color:#475569;line-height:1.5;">${detail}</p>
+  </div>
+  <script>
+    (function () {
+      var msg = ${safeScriptJson(payload)};
+      try {
+        if (window.opener) {
+          window.opener.postMessage(msg, '*');
+          setTimeout(function () { window.close(); }, 350);
+          return;
+        }
+      } catch (e) {}
+      if (msg.type === 'ONEDRIVE_OAUTH_SUCCESS') {
+        setTimeout(function () { window.location.href = '/'; }, 600);
+      }
+    })();
+  </script>
+</body>
+</html>`);
+    };
+
+    try {
+      const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
+      if (oauthError) {
+        renderCallbackPage(
+          { type: 'ONEDRIVE_OAUTH_ERROR', error: '微软授权已取消或未完成，请重试。' },
+          '未完成 OneDrive 登录',
+          '你可以关闭此窗口并返回钻石棒球俱乐部。',
+        );
+        return;
+      }
+
+      const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+      const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+      const pending = state ? pendingOAuthStates.get(state) : undefined;
+      if (state) pendingOAuthStates.delete(state);
+
+      if (!code || !pending || Date.now() - pending.createdAt > STATE_TTL_MS) {
+        renderCallbackPage(
+          { type: 'ONEDRIVE_OAUTH_ERROR', error: '授权状态已过期，请重新点击绑定 OneDrive。' },
+          '授权状态已过期',
+          '请关闭窗口后重新点击“绑定 OneDrive”。',
+        );
+        return;
+      }
+
+      const cfg = getOneDriveConfig();
+      if (!cfg.configured) {
+        renderCallbackPage(
+          { type: 'ONEDRIVE_OAUTH_ERROR', error: '服务器尚未配置 OneDrive 应用密钥。' },
+          '尚未完成配置',
+          '请先配置 ONEDRIVE_CLIENT_ID 环境变量。',
+        );
+        return;
+      }
+
+      const tokenParams = new URLSearchParams({
+        client_id: cfg.clientId,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: pending.redirectUri,
+        code_verifier: pending.codeVerifier,
+        scope: ONEDRIVE_SCOPES,
+      });
+      if (cfg.clientSecret) {
+        tokenParams.set('client_secret', cfg.clientSecret);
+      }
+
+      const tokenRes = await fetch(
+        `https://login.microsoftonline.com/${cfg.tenant}/oauth2/v2.0/token`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: tokenParams.toString(),
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+
+      if (!tokenRes.ok) {
+        renderCallbackPage(
+          {
+            type: 'ONEDRIVE_OAUTH_ERROR',
+            error: '微软令牌交换失败，请检查回调地址和 Client ID/Secret 是否匹配。',
+          },
+          'OneDrive 连接失败',
+          '请检查微软应用配置中的回调地址与环境变量是否正确。',
+        );
+        return;
+      }
+
+      const tokenJson = (await tokenRes.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+      };
+      if (!tokenJson.access_token) {
+        throw new Error('MISSING_ACCESS_TOKEN');
+      }
+
+      const meRes = await fetch('https://graph.microsoft.com/v1.0/me', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+        signal: AbortSignal.timeout(8_000),
+      });
+      const meJson = meRes.ok
+        ? ((await meRes.json()) as {
+            id?: string;
+            displayName?: string;
+            mail?: string;
+            userPrincipalName?: string;
+          })
+        : {};
+
+      const account = {
+        id: String(meJson.id || 'ms-user').slice(0, 80),
+        displayName: String(meJson.displayName || 'OneDrive 家长账号').slice(0, 60),
+        email: String(meJson.mail || meJson.userPrincipalName || '').slice(0, 100),
+      };
+
+      const sessionToken = crypto.randomBytes(32).toString('hex');
+      oneDriveSessions.set(sessionToken, {
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token,
+        expiresAt:
+          Date.now() + Math.max(300, Number(tokenJson.expires_in) || 3600) * 1000,
+        account,
+        createdAt: Date.now(),
+      });
+
+      setOneDriveCookie(res, sessionToken);
+      renderCallbackPage(
+        { type: 'ONEDRIVE_OAUTH_SUCCESS', sessionToken, account },
+        'OneDrive 绑定成功',
+        '正在返回钻石棒球俱乐部并开启自动同步…',
+      );
+    } catch {
+      renderCallbackPage(
+        { type: 'ONEDRIVE_OAUTH_ERROR', error: '连接 OneDrive 时出现网络异常，请稍后重试。' },
+        '连接异常',
+        '请关闭此窗口后重试。',
+      );
+    }
+  };
+
+  app.get(['/auth/onedrive/callback', '/auth/onedrive/callback/'], handleOneDriveCallback);
+
+  app.post(
+    '/api/onedrive/backup',
+    express.json({ limit: '6mb' }),
+    async (req: Request, res: Response) => {
+      const session = extractOneDriveSession(req);
+      if (!session) {
+        res.status(401).json({ error: '尚未登录 OneDrive，请先重新绑定。' });
+        return;
+      }
+      if (!verifyMutationCsrf(req, session.viaBearer)) {
+        res.status(403).json({ error: '请求来源校验失败。' });
+        return;
+      }
+
+      const body = req.body as { backup?: unknown };
+      if (!body?.backup || typeof body.backup !== 'object' || Array.isArray(body.backup)) {
+        res.status(400).json({ error: '备份数据格式无效。' });
+        return;
+      }
+
+      try {
+        const accessToken = await ensureFreshOneDriveToken(session.record);
+        const serialized = JSON.stringify(body.backup);
+        const uploadUrl = `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodeURIComponent(
+          ONEDRIVE_BACKUP_FILENAME,
+        )}:/content`;
+
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json; charset=utf-8',
+          },
+          body: serialized,
+          signal: AbortSignal.timeout(15_000),
+        });
+
+        if (uploadRes.status === 401) {
+          oneDriveSessions.delete(session.token);
+          clearOneDriveCookie(res);
+          res.status(401).json({ error: 'OneDrive 授权已失效，请重新登录绑定。' });
+          return;
+        }
+        if (!uploadRes.ok) {
+          res.status(502).json({ error: '上传备份到 OneDrive 失败，请稍后重试。' });
+          return;
+        }
+
+        const uploadedMeta = (await uploadRes.json()) as {
+          size?: number;
+          lastModifiedDateTime?: string;
+        };
+        const syncedAt = Date.now();
+        session.record.lastBackupAt = syncedAt;
+        session.record.lastBackupSize =
+          typeof uploadedMeta.size === 'number'
+            ? uploadedMeta.size
+            : Buffer.byteLength(serialized, 'utf8');
+
+        res.json({
+          ok: true,
+          syncedAt,
+          size: session.record.lastBackupSize,
+          fileName: ONEDRIVE_BACKUP_FILENAME,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg === 'ONEDRIVE_REAUTH_REQUIRED') {
+          oneDriveSessions.delete(session.token);
+          clearOneDriveCookie(res);
+          res.status(401).json({ error: 'OneDrive 登录已过期，请重新绑定。' });
+          return;
+        }
+        res.status(502).json({ error: '连接 OneDrive 同步服务失败，本地数据已安全保存。' });
+      }
+    },
+  );
+
+  app.get('/api/onedrive/backup', async (req: Request, res: Response) => {
+    const session = extractOneDriveSession(req);
+    if (!session) {
+      res.status(401).json({ error: '尚未登录 OneDrive，请先绑定。' });
+      return;
+    }
+
+    try {
+      const accessToken = await ensureFreshOneDriveToken(session.record);
+      const itemBaseUrl = `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodeURIComponent(
+        ONEDRIVE_BACKUP_FILENAME,
+      )}`;
+
+      const metaRes = await fetch(itemBaseUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+
+      if (metaRes.status === 404) {
+        res.json({ exists: false });
+        return;
+      }
+      if (metaRes.status === 401) {
+        oneDriveSessions.delete(session.token);
+        clearOneDriveCookie(res);
+        res.status(401).json({ error: 'OneDrive 授权已失效，请重新登录。' });
+        return;
+      }
+      if (!metaRes.ok) {
+        res.status(502).json({ error: '读取 OneDrive 备份信息失败。' });
+        return;
+      }
+
+      const meta = (await metaRes.json()) as {
+        size?: number;
+        lastModifiedDateTime?: string;
+      };
+
+      const contentRes = await fetch(`${itemBaseUrl}:/content`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!contentRes.ok) {
+        res.status(502).json({ error: '下载 OneDrive 备份内容失败。' });
+        return;
+      }
+
+      const rawText = await contentRes.text();
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const modifiedMs = meta.lastModifiedDateTime
+        ? Date.parse(meta.lastModifiedDateTime)
+        : Date.now();
+      session.record.lastBackupAt = Number.isFinite(modifiedMs) ? modifiedMs : Date.now();
+      session.record.lastBackupSize =
+        typeof meta.size === 'number' ? meta.size : Buffer.byteLength(rawText, 'utf8');
+
+      res.json({
+        exists: true,
+        lastModifiedDateTime: meta.lastModifiedDateTime ?? null,
+        size: session.record.lastBackupSize,
+        backup: parsed,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'ONEDRIVE_REAUTH_REQUIRED') {
+        oneDriveSessions.delete(session.token);
+        clearOneDriveCookie(res);
+        res.status(401).json({ error: 'OneDrive 登录已过期，请重新绑定。' });
+        return;
+      }
+      res.status(502).json({ error: '从 OneDrive 读取备份失败，请稍后重试。' });
+    }
+  });
+
+  app.post('/api/onedrive/disconnect', (req: Request, res: Response) => {
+    const session = extractOneDriveSession(req);
+    if (session && !verifyMutationCsrf(req, session.viaBearer)) {
+      res.status(403).json({ error: '请求来源校验失败。' });
+      return;
+    }
+    if (session) {
+      oneDriveSessions.delete(session.token);
+    }
+    clearOneDriveCookie(res);
+    res.json({ ok: true });
   });
 
   app.get('/api/youtube-mechanics', async (req: Request, res: Response) => {

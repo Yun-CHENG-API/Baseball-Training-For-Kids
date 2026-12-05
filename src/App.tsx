@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   doc,
+  getDoc,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -16,6 +17,8 @@ import type {
   FormFinding,
   MlbStarProfile,
   NotificationItem,
+  OneDriveAccount,
+  OneDriveSyncState,
   PitchLogEntry,
   PlayerProfile,
   ProBreakdown,
@@ -61,6 +64,14 @@ import {
   sanitizeTrainingPayloadForCloud,
   type SyncableTrainingPayload,
 } from './utils/playerRatings';
+import {
+  disconnectOneDrive,
+  downloadOneDriveBackup,
+  fetchOneDriveAuthUrl,
+  fetchOneDriveStatus,
+  shareBackupToICloud,
+  uploadOneDriveBackup,
+} from './utils/cloudBackup';
 import { AppShell } from './components/AppShell';
 import { DailyTrainingHub } from './components/DailyTrainingHub';
 import { BattingPracticePlanner } from './components/BattingPracticePlanner';
@@ -86,6 +97,8 @@ import {
 const STORAGE_KEY = 'diamond_club_state_v1';
 const RULES_PROGRESS_KEY = 'diamond_club_rules_progress_v1';
 const AVATAR_STORAGE_KEY = 'diamond_club_avatar_v1';
+const ICLOUD_BACKUP_KEY = 'diamond_club_icloud_backup_v1';
+const ICLOUD_DISMISS_KEY = 'diamond_club_icloud_dismiss_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function loadSavedAvatar(): string | null {
@@ -95,6 +108,37 @@ function loadSavedAvatar(): string | null {
   } catch {
     return null;
   }
+}
+
+function loadLastIcloudBackupAt(): number | null {
+  try {
+    const raw = window.localStorage.getItem(ICLOUD_BACKUP_KEY);
+    const num = raw ? Number(raw) : NaN;
+    return Number.isFinite(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadDismissedIcloudDate(): string | null {
+  try {
+    const raw = window.localStorage.getItem(ICLOUD_DISMISS_KEY);
+    return raw && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTrustedOAuthOrigin(origin: string): boolean {
+  if (!origin) return false;
+  if (origin === window.location.origin) return true;
+  if (/^https:\/\/[a-z0-9-]+\.(run\.app|onrender\.com)$/i.test(origin)) {
+    return true;
+  }
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  return false;
 }
 
 const RULE_CATALOG_MAP = new Map(RULE_LIBRARY_CATALOG.map((r) => [r.id, r]));
@@ -295,6 +339,30 @@ export default function App() {
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
+  // OneDrive Automatic Sync (in-memory session token only; never stored in localStorage)
+  const [oneDriveSessionToken, setOneDriveSessionToken] = useState<string | null>(null);
+  const oneDriveSessionTokenRef = useRef<string | null>(null);
+  oneDriveSessionTokenRef.current = oneDriveSessionToken;
+  const skipNextOneDriveAutoSyncRef = useRef(false);
+  const [oneDrive, setOneDrive] = useState<OneDriveSyncState>({
+    configured: false,
+    connected: false,
+    redirectUri: '',
+    account: null,
+    status: 'idle',
+    lastBackupAt: null,
+    lastBackupSize: null,
+    error: null,
+  });
+
+  // iCloud Drive One-Tap Backup & Daily Reminder State
+  const [lastIcloudBackupAt, setLastIcloudBackupAt] = useState<number | null>(
+    () => loadLastIcloudBackupAt(),
+  );
+  const [dismissedIcloudDate, setDismissedIcloudDate] = useState<string | null>(
+    () => loadDismissedIcloudDate(),
+  );
+
   // iOS Bottom Sheets
   const [profileSheetOpen, setProfileSheetOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -326,6 +394,10 @@ export default function App() {
   const cloudDocExistsRef = useRef(false);
   const hasSeededCloudRef = useRef(false);
   const isApplyingRemoteRef = useRef(false);
+  const lastSyncedCloudJsonRef = useRef<string | null>(null);
+  const hasLoadedCloudAvatarRef = useRef(false);
+  const avatarUrlRef = useRef<string | null>(avatarUrl);
+  avatarUrlRef.current = avatarUrl;
 
   const buildCurrentSyncPayload = useCallback((): SyncableTrainingPayload => {
     return sanitizeTrainingPayloadForCloud({
@@ -336,6 +408,9 @@ export default function App() {
       formFindings,
       pitchLogs,
       checkIns,
+      statSnapshots,
+      followedStarIds,
+      customMlbStars,
       savedProIds,
       proBreakdowns,
       lastProSyncAt,
@@ -351,6 +426,9 @@ export default function App() {
     formFindings,
     pitchLogs,
     checkIns,
+    statSnapshots,
+    followedStarIds,
+    customMlbStars,
     savedProIds,
     proBreakdowns,
     lastProSyncAt,
@@ -410,7 +488,33 @@ export default function App() {
     hasUnreadHighlights,
   ]);
 
-  const handleUpdateAvatar = useCallback((nextDataUrl: string | null) => {
+  const saveAvatarToFirestore = useCallback(
+    async (uid: string, nextDataUrl: string | null) => {
+      const cleanAvatar =
+        typeof nextDataUrl === 'string' &&
+        /^data:image\/(jpeg|png|webp);base64,/.test(nextDataUrl) &&
+        nextDataUrl.length <= 150000
+          ? nextDataUrl
+          : '';
+      const assetPath = `users/${uid}/assets/avatar`;
+      try {
+        await setDoc(doc(db, 'users', uid, 'assets', 'avatar'), {
+          ownerId: uid,
+          avatarUrl: cleanAvatar,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        try {
+          handleFirestoreError(err, OperationType.WRITE, assetPath);
+        } catch {
+          // Keep local avatar intact if cloud write fails
+        }
+      }
+    },
+    [],
+  );
+
+  const persistLocalAvatar = useCallback((nextDataUrl: string | null) => {
     setAvatarUrl(nextDataUrl);
     try {
       if (nextDataUrl) {
@@ -422,6 +526,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, []);
+
+  const handleUpdateAvatar = useCallback(
+    (nextDataUrl: string | null) => {
+      persistLocalAvatar(nextDataUrl);
+      const uid = auth.currentUser?.uid;
+      if (uid && cloudDocExistsRef.current) {
+        void saveAvatarToFirestore(uid, nextDataUrl);
+      }
+    },
+    [persistLocalAvatar, saveAvatarToFirestore],
+  );
 
   useEffect(() => {
     try {
@@ -439,6 +554,8 @@ export default function App() {
       if (!user) {
         cloudDocExistsRef.current = false;
         hasSeededCloudRef.current = false;
+        hasLoadedCloudAvatarRef.current = false;
+        lastSyncedCloudJsonRef.current = null;
         setCloudSyncStatus('offline');
         setCloudSyncError(null);
       }
@@ -456,8 +573,37 @@ export default function App() {
 
     cloudDocExistsRef.current = false;
     hasSeededCloudRef.current = false;
+    hasLoadedCloudAvatarRef.current = false;
+    lastSyncedCloudJsonRef.current = null;
     setCloudSyncStatus('connecting');
     setCloudSyncError(null);
+
+    const syncCloudAvatarOnce = () => {
+      if (hasLoadedCloudAvatarRef.current) return;
+      hasLoadedCloudAvatarRef.current = true;
+      const assetPath = `users/${uid}/assets/avatar`;
+      void getDoc(doc(db, 'users', uid, 'assets', 'avatar'))
+        .then((avatarSnap) => {
+          if (avatarSnap.exists()) {
+            const remoteAvatar = avatarSnap.data()?.avatarUrl;
+            if (
+              typeof remoteAvatar === 'string' &&
+              /^data:image\/(jpeg|png|webp);base64,/.test(remoteAvatar)
+            ) {
+              persistLocalAvatar(remoteAvatar);
+            }
+          } else if (avatarUrlRef.current) {
+            void saveAvatarToFirestore(uid, avatarUrlRef.current);
+          }
+        })
+        .catch((err) => {
+          try {
+            handleFirestoreError(err, OperationType.GET, assetPath);
+          } catch {
+            // Non-blocking: local avatar remains available
+          }
+        });
+    };
 
     const unsubscribe = onSnapshot(
       userDocRef,
@@ -467,6 +613,7 @@ export default function App() {
           setCloudSyncStatus('synced');
           setCloudSyncError(null);
           setLastCloudSyncAt(Date.now());
+          syncCloudAvatarOnce();
 
           if (snapshot.metadata.hasPendingWrites) {
             return;
@@ -496,6 +643,15 @@ export default function App() {
           if (Array.isArray(remote.checkIns)) {
             setCheckIns(remote.checkIns);
           }
+          if (Array.isArray(remote.statSnapshots)) {
+            setStatSnapshots(remote.statSnapshots);
+          }
+          if (Array.isArray(remote.followedStarIds)) {
+            setFollowedStarIds(remote.followedStarIds);
+          }
+          if (Array.isArray(remote.customMlbStars)) {
+            setCustomMlbStars(remote.customMlbStars);
+          }
           if (Array.isArray(remote.savedProIds)) {
             setSavedProIds(remote.savedProIds);
           }
@@ -520,6 +676,7 @@ export default function App() {
           }
 
           window.setTimeout(() => {
+            lastSyncedCloudJsonRef.current = JSON.stringify(latestPayloadRef.current);
             isApplyingRemoteRef.current = false;
           }, 0);
         } else if (!hasSeededCloudRef.current) {
@@ -535,9 +692,11 @@ export default function App() {
           })
             .then(() => {
               cloudDocExistsRef.current = true;
+              lastSyncedCloudJsonRef.current = JSON.stringify(initialPayload);
               setCloudSyncStatus('synced');
               setLastCloudSyncAt(Date.now());
               setCloudSyncError(null);
+              syncCloudAvatarOnce();
             })
             .catch((err) => {
               try {
@@ -560,9 +719,9 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [authUser]);
+  }, [authUser, persistLocalAvatar, saveAvatarToFirestore]);
 
-  // Debounced auto-sync local state changes to Firestore
+  // Debounced auto-sync local state changes to Firestore (with no-op deduplication)
   useEffect(() => {
     if (!authUser || !cloudDocExistsRef.current || isApplyingRemoteRef.current) {
       return;
@@ -572,14 +731,19 @@ export default function App() {
     const docPath = `users/${uid}`;
     const timer = window.setTimeout(() => {
       if (isApplyingRemoteRef.current) return;
-      setCloudSyncStatus('syncing');
       const payload = latestPayloadRef.current;
+      const serialized = JSON.stringify(payload);
+      if (serialized === lastSyncedCloudJsonRef.current) {
+        return;
+      }
 
+      setCloudSyncStatus('syncing');
       void updateDoc(doc(db, 'users', uid), {
         ...payload,
         updatedAt: serverTimestamp(),
       })
         .then(() => {
+          lastSyncedCloudJsonRef.current = serialized;
           setCloudSyncStatus('synced');
           setLastCloudSyncAt(Date.now());
           setCloudSyncError(null);
@@ -592,7 +756,7 @@ export default function App() {
             setCloudSyncError('自动保存至云端失败，本地记录已安全保留。');
           }
         });
-    }, 850);
+    }, 1200);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -604,6 +768,9 @@ export default function App() {
     formFindings,
     pitchLogs,
     checkIns,
+    statSnapshots,
+    followedStarIds,
+    customMlbStars,
     savedProIds,
     proBreakdowns,
     lastProSyncAt,
@@ -617,11 +784,48 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? (err as { code: string }).code
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
         return;
       }
-      setCloudSyncError('Google 登录未完成，请确认允许弹窗后重试。');
+      if (
+        code === 'auth/unauthorized-domain' ||
+        msg.includes('unauthorized-domain')
+      ) {
+        setCloudSyncError(
+          `UNAUTHORIZED_DOMAIN:${window.location.hostname}`,
+        );
+        return;
+      }
+      if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setCloudSyncError(
+          '浏览器拦截了 Google 登录弹窗，请在 Safari/浏览器地址栏允许弹出窗口后重试。',
+        );
+        return;
+      }
+      if (
+        code === 'auth/network-request-failed' ||
+        msg.includes('network-request-failed')
+      ) {
+        setCloudSyncError(
+          '无法连接 Google 登录服务器，请确认当前网络可以正常访问 Google 后重试。',
+        );
+        return;
+      }
+      setCloudSyncError(
+        code
+          ? `Google 登录未完成（${code}），请重试或检查浏览器弹窗设置。`
+          : 'Google 登录未完成，请确认允许弹窗后重试。',
+      );
     }
   }, []);
 
@@ -659,6 +863,10 @@ export default function App() {
         });
         cloudDocExistsRef.current = true;
       }
+      lastSyncedCloudJsonRef.current = JSON.stringify(payload);
+      if (avatarUrlRef.current) {
+        await saveAvatarToFirestore(uid, avatarUrlRef.current);
+      }
       setCloudSyncStatus('synced');
       setLastCloudSyncAt(Date.now());
     } catch (err) {
@@ -673,7 +881,7 @@ export default function App() {
         setCloudSyncError('手动同步失败，请稍后重试。');
       }
     }
-  }, [authUser]);
+  }, [authUser, saveAvatarToFirestore]);
 
   const handleSyncProVideos = useCallback(
     async (options?: { force?: boolean; silent?: boolean }) => {
@@ -1110,8 +1318,8 @@ export default function App() {
     [playerProfile, playerRatings],
   );
 
-  const handleExportJsonBackup = useCallback(() => {
-    const backup: LocalArchiveBackup = {
+  const buildLocalArchiveBackup = useCallback((): LocalArchiveBackup => {
+    return {
       schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       appName: 'Diamond Baseball Club',
@@ -1129,11 +1337,6 @@ export default function App() {
       savedProIds,
       proBreakdowns,
     };
-    triggerFileDownload(
-      JSON.stringify(backup, null, 2),
-      `${playerProfile.name}-成长档案备份-${toLocalDateKey()}.json`,
-      'application/json;charset=utf-8;',
-    );
   }, [
     avatarUrl,
     playerProfile,
@@ -1150,11 +1353,16 @@ export default function App() {
     proBreakdowns,
   ]);
 
-  const handleImportJsonBackup = useCallback(
-    (rawJson: string): { ok: boolean; message: string } => {
-      const parsed = parseLocalBackupJson(rawJson);
-      if (!parsed) {
-        return { ok: false, message: '文件格式无效，请选择本应用导出的 JSON 备份文件。' };
+  const latestBackupRef = useRef<LocalArchiveBackup>(buildLocalArchiveBackup());
+  latestBackupRef.current = buildLocalArchiveBackup();
+
+  const applyParsedBackup = useCallback(
+    (
+      parsed: Partial<LocalArchiveBackup>,
+      options?: { fromOneDrive?: boolean },
+    ): { ok: boolean; message: string } => {
+      if (options?.fromOneDrive) {
+        skipNextOneDriveAutoSyncRef.current = true;
       }
       if (parsed.playerProfile) {
         setPlayerProfile(sanitizePlayerProfile(parsed.playerProfile));
@@ -1185,6 +1393,406 @@ export default function App() {
     [handleUpdateAvatar],
   );
 
+  const handleExportJsonBackup = useCallback(() => {
+    const backup = buildLocalArchiveBackup();
+    triggerFileDownload(
+      JSON.stringify(backup, null, 2),
+      `${playerProfile.name}-成长档案备份-${toLocalDateKey()}.json`,
+      'application/json;charset=utf-8;',
+    );
+  }, [buildLocalArchiveBackup, playerProfile.name]);
+
+  const handleImportJsonBackup = useCallback(
+    (rawJson: string): { ok: boolean; message: string } => {
+      const parsed = parseLocalBackupJson(rawJson);
+      if (!parsed) {
+        return { ok: false, message: '文件格式无效，请选择本应用导出的 JSON 备份文件。' };
+      }
+      return applyParsedBackup(parsed);
+    },
+    [applyParsedBackup],
+  );
+
+  // Detect OneDrive server configuration and any existing cookie-backed session on mount
+  useEffect(() => {
+    let active = true;
+    void fetchOneDriveStatus(null)
+      .then((res) => {
+        if (!active) return;
+        setOneDrive((prev) => ({
+          ...prev,
+          configured: res.configured,
+          connected: res.connected,
+          redirectUri: res.redirectUri,
+          account: res.account,
+          status: res.connected ? 'synced' : 'idle',
+          lastBackupAt: res.lastBackupAt,
+          lastBackupSize: res.lastBackupSize,
+          error: null,
+        }));
+      })
+      .catch(() => {
+        // Keep default unconfigured/offline state silently
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Listen for OneDrive OAuth popup callback messages
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (!isTrustedOAuthOrigin(event.origin)) return;
+      const data = event.data as {
+        type?: string;
+        sessionToken?: string;
+        account?: OneDriveAccount | null;
+        error?: string;
+      } | null;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.type === 'ONEDRIVE_OAUTH_SUCCESS') {
+        const nextToken =
+          typeof data.sessionToken === 'string' && data.sessionToken.length > 0
+            ? data.sessionToken
+            : null;
+        setOneDriveSessionToken(nextToken);
+        oneDriveSessionTokenRef.current = nextToken;
+        setOneDrive((prev) => ({
+          ...prev,
+          configured: true,
+          connected: true,
+          account: data.account ?? prev.account,
+          status: 'syncing',
+          error: null,
+        }));
+
+        // Perform an immediate initial backup so the archive is protected right away
+        void uploadOneDriveBackup(nextToken, latestBackupRef.current)
+          .then((res) => {
+            setOneDrive((prev) => ({
+              ...prev,
+              status: 'synced',
+              lastBackupAt: res.syncedAt,
+              lastBackupSize: res.size,
+              error: null,
+            }));
+          })
+          .catch((err) => {
+            const status = (err as Error & { status?: number }).status;
+            if (status === 401) {
+              setOneDriveSessionToken(null);
+              oneDriveSessionTokenRef.current = null;
+              setOneDrive((prev) => ({
+                ...prev,
+                connected: false,
+                account: null,
+                status: 'error',
+                error: 'OneDrive 会话已失效，请重新授权连接。',
+              }));
+              return;
+            }
+            setOneDrive((prev) => ({
+              ...prev,
+              status: 'error',
+              error:
+                err instanceof Error
+                  ? err.message
+                  : '已连接 OneDrive，但首次上传失败，请点击「立即同步」重试。',
+            }));
+          });
+      } else if (data.type === 'ONEDRIVE_OAUTH_ERROR') {
+        setOneDrive((prev) => ({
+          ...prev,
+          status: 'error',
+          error:
+            typeof data.error === 'string' && data.error.trim()
+              ? data.error
+              : 'OneDrive 授权未完成，请重试。',
+        }));
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  // Debounced automatic OneDrive sync whenever local training archive changes
+  useEffect(() => {
+    if (!oneDrive.connected) return;
+    if (skipNextOneDriveAutoSyncRef.current) {
+      skipNextOneDriveAutoSyncRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setOneDrive((prev) =>
+        prev.connected ? { ...prev, status: 'syncing', error: null } : prev,
+      );
+      void uploadOneDriveBackup(
+        oneDriveSessionTokenRef.current,
+        latestBackupRef.current,
+      )
+        .then((res) => {
+          setOneDrive((prev) => ({
+            ...prev,
+            status: 'synced',
+            lastBackupAt: res.syncedAt,
+            lastBackupSize: res.size,
+            error: null,
+          }));
+        })
+        .catch((err) => {
+          const status = (err as Error & { status?: number }).status;
+          if (status === 401) {
+            setOneDriveSessionToken(null);
+            oneDriveSessionTokenRef.current = null;
+            setOneDrive((prev) => ({
+              ...prev,
+              connected: false,
+              account: null,
+              status: 'error',
+              error: 'OneDrive 登录会话已过期，请重新授权连接。',
+            }));
+            return;
+          }
+          setOneDrive((prev) => ({
+            ...prev,
+            status: 'error',
+            error:
+              err instanceof Error
+                ? err.message
+                : '自动上传 OneDrive 失败，本地档案仍安全保留。',
+          }));
+        });
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    oneDrive.connected,
+    avatarUrl,
+    playerProfile,
+    drills,
+    rules,
+    sessions,
+    formFindings,
+    pitchLogs,
+    checkIns,
+    statSnapshots,
+    followedStarIds,
+    customMlbStars,
+    savedProIds,
+    proBreakdowns,
+  ]);
+
+  const handleConnectOneDrive = useCallback(async () => {
+    setOneDrive((prev) => ({ ...prev, status: 'connecting', error: null }));
+    try {
+      const { url, redirectUri } = await fetchOneDriveAuthUrl();
+      if (redirectUri) {
+        setOneDrive((prev) => ({ ...prev, redirectUri }));
+      }
+      const popup = window.open(url, 'onedrive_oauth', 'width=560,height=700');
+      if (!popup) {
+        setOneDrive((prev) => ({
+          ...prev,
+          status: 'error',
+          error: '浏览器拦截了授权窗口，请允许本页面弹出窗口后重试。',
+        }));
+      }
+    } catch (err) {
+      setOneDrive((prev) => ({
+        ...prev,
+        status: 'error',
+        error:
+          err instanceof Error
+            ? err.message
+            : '暂时无法发起 OneDrive 授权，请检查配置。',
+      }));
+    }
+  }, []);
+
+  const handleBackupOneDriveNow = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    setOneDrive((prev) => ({ ...prev, status: 'syncing', error: null }));
+    try {
+      const res = await uploadOneDriveBackup(
+        oneDriveSessionTokenRef.current,
+        latestBackupRef.current,
+      );
+      setOneDrive((prev) => ({
+        ...prev,
+        status: 'synced',
+        lastBackupAt: res.syncedAt,
+        lastBackupSize: res.size,
+        error: null,
+      }));
+      return {
+        ok: true,
+        message: '已成功将最新成长档案同步到 OneDrive 应用专属文件夹！',
+      };
+    } catch (err) {
+      const status = (err as Error & { status?: number }).status;
+      if (status === 401) {
+        setOneDriveSessionToken(null);
+        oneDriveSessionTokenRef.current = null;
+        setOneDrive((prev) => ({
+          ...prev,
+          connected: false,
+          account: null,
+          status: 'error',
+          error: 'OneDrive 登录会话已过期，请重新授权连接。',
+        }));
+        return { ok: false, message: 'OneDrive 登录会话已过期，请重新授权连接。' };
+      }
+      const msg =
+        err instanceof Error ? err.message : '同步到 OneDrive 失败，请稍后重试。';
+      setOneDrive((prev) => ({ ...prev, status: 'error', error: msg }));
+      return { ok: false, message: msg };
+    }
+  }, []);
+
+  const handleRestoreOneDrive = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    setOneDrive((prev) => ({ ...prev, status: 'syncing', error: null }));
+    try {
+      const res = await downloadOneDriveBackup(oneDriveSessionTokenRef.current);
+      if (!res.exists || !res.backup) {
+        setOneDrive((prev) => ({ ...prev, status: 'synced', error: null }));
+        return {
+          ok: false,
+          message: 'OneDrive 中还没有找到历史备份，请先点击「立即同步」保存当前档案。',
+        };
+      }
+      const applied = applyParsedBackup(res.backup, { fromOneDrive: true });
+      const modifiedMs = res.lastModifiedDateTime
+        ? Date.parse(res.lastModifiedDateTime)
+        : NaN;
+      setOneDrive((prev) => ({
+        ...prev,
+        status: 'synced',
+        lastBackupAt: Number.isFinite(modifiedMs) ? modifiedMs : prev.lastBackupAt,
+        lastBackupSize: typeof res.size === 'number' ? res.size : prev.lastBackupSize,
+        error: null,
+      }));
+      return applied;
+    } catch (err) {
+      const status = (err as Error & { status?: number }).status;
+      if (status === 401) {
+        setOneDriveSessionToken(null);
+        oneDriveSessionTokenRef.current = null;
+        setOneDrive((prev) => ({
+          ...prev,
+          connected: false,
+          account: null,
+          status: 'error',
+          error: 'OneDrive 登录会话已过期，请重新授权连接。',
+        }));
+        return { ok: false, message: 'OneDrive 登录会话已过期，请重新授权连接。' };
+      }
+      const msg =
+        err instanceof Error ? err.message : '从 OneDrive 恢复档案失败，请稍后重试。';
+      setOneDrive((prev) => ({ ...prev, status: 'error', error: msg }));
+      return { ok: false, message: msg };
+    }
+  }, [applyParsedBackup]);
+
+  const handleDisconnectOneDrive = useCallback(async () => {
+    try {
+      await disconnectOneDrive(oneDriveSessionTokenRef.current);
+    } catch {
+      // Clear local session regardless of network outcome
+    }
+    setOneDriveSessionToken(null);
+    oneDriveSessionTokenRef.current = null;
+    setOneDrive((prev) => ({
+      ...prev,
+      connected: false,
+      account: null,
+      status: 'idle',
+      lastBackupAt: null,
+      lastBackupSize: null,
+      error: null,
+    }));
+  }, []);
+
+  const handleBackupToICloud = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    try {
+      const res = await shareBackupToICloud(
+        latestBackupRef.current,
+        playerProfile.name,
+      );
+      if (res.cancelled) {
+        return { ok: false, message: '已取消本次 iCloud 备份。' };
+      }
+      const now = Date.now();
+      setLastIcloudBackupAt(now);
+      try {
+        window.localStorage.setItem(ICLOUD_BACKUP_KEY, String(now));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return {
+        ok: true,
+        message:
+          res.method === 'share'
+            ? '已打开系统分享菜单，选择「存储到“文件”」即可直接存入 iCloud 云盘！'
+            : `已生成档案文件 ${res.fileName}，可拖拽或存入 iCloud 云盘保存。`,
+      };
+    } catch {
+      return { ok: false, message: '备份文件生成失败，请稍后重试。' };
+    }
+  }, [playerProfile.name]);
+
+  const handleDismissICloudReminder = useCallback(() => {
+    const todayKey = toLocalDateKey();
+    setDismissedIcloudDate(todayKey);
+    try {
+      window.localStorage.setItem(ICLOUD_DISMISS_KEY, todayKey);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, []);
+
+  const showDailyICloudReminder = useMemo(() => {
+    if (oneDrive.connected || Boolean(authUser)) return false;
+    const todayKey = toLocalDateKey();
+    if (dismissedIcloudDate === todayKey) return false;
+    if (lastIcloudBackupAt && toLocalDateKey(new Date(lastIcloudBackupAt)) === todayKey) {
+      return false;
+    }
+    const todayCheckIn = checkIns.find((c) => c.dateKey === todayKey);
+    const hasTodayCheckIn = Boolean(
+      todayCheckIn &&
+        (todayCheckIn.minutes > 0 ||
+          todayCheckIn.drillsCompleted > 0 ||
+          todayCheckIn.swings > 0 ||
+          todayCheckIn.pitches > 0),
+    );
+    const hasDoneDrill = drills.some((d) => d.done);
+    const hasTodayPitch = pitchLogs.some((p) => p.dateKey === todayKey);
+    const hasTodaySession = sessions.some(
+      (s) => s.createdAtMs && toLocalDateKey(new Date(s.createdAtMs)) === todayKey,
+    );
+    return hasTodayCheckIn || hasDoneDrill || hasTodayPitch || hasTodaySession;
+  }, [
+    oneDrive.connected,
+    authUser,
+    dismissedIcloudDate,
+    lastIcloudBackupAt,
+    checkIns,
+    drills,
+    pitchLogs,
+    sessions,
+  ]);
+
   const overlays = (
     <>
       <PlayerProfileSheet
@@ -1195,6 +1803,14 @@ export default function App() {
         onUpdateAvatar={handleUpdateAvatar}
         ratings={playerRatings}
         onUpdateProfile={(next) => setPlayerProfile(sanitizePlayerProfile(next))}
+        oneDrive={oneDrive}
+        onConnectOneDrive={handleConnectOneDrive}
+        onBackupOneDriveNow={handleBackupOneDriveNow}
+        onRestoreOneDrive={handleRestoreOneDrive}
+        onDisconnectOneDrive={handleDisconnectOneDrive}
+        lastIcloudBackupAt={lastIcloudBackupAt}
+        onBackupToICloud={handleBackupToICloud}
+        onImportJsonBackup={handleImportJsonBackup}
         user={authUser}
         authReady={authReady}
         syncStatus={cloudSyncStatus}
@@ -1224,6 +1840,18 @@ export default function App() {
         sessions={sessions}
         statSnapshots={statSnapshots}
         savedProCount={savedProIds.length}
+        googleConnected={Boolean(authUser)}
+        googleSyncStatus={cloudSyncStatus}
+        lastGoogleSyncAt={lastCloudSyncAt}
+        onForceGoogleSync={handleForceCloudSync}
+        oneDrive={oneDrive}
+        lastIcloudBackupAt={lastIcloudBackupAt}
+        onBackupToICloud={handleBackupToICloud}
+        onBackupOneDriveNow={handleBackupOneDriveNow}
+        onOpenCloudSettings={() => {
+          setCalendarOpen(false);
+          setProfileSheetOpen(true);
+        }}
         onSaveStatSnapshot={handleSaveStatSnapshot}
         onExportJsonBackup={handleExportJsonBackup}
         onImportJsonBackup={handleImportJsonBackup}
@@ -1371,7 +1999,10 @@ export default function App() {
       clubName={playerProfile.clubName}
       avatarUrl={avatarUrl}
       playerOvr={playerRatings.ovr}
-      isCloudSynced={Boolean(authUser && cloudSyncStatus === 'synced')}
+      isCloudSynced={Boolean(
+        (oneDrive.connected && oneDrive.status === 'synced') ||
+          (authUser && cloudSyncStatus === 'synced'),
+      )}
       streakDays={streakDays}
       unreadCount={unreadCount}
       onOpenProfile={() => setProfileSheetOpen(true)}
@@ -1418,6 +2049,9 @@ export default function App() {
                 setHasUnreadHighlights(false);
                 navigate('players');
               }}
+              showDailyICloudReminder={showDailyICloudReminder}
+              onQuickICloudBackup={handleBackupToICloud}
+              onDismissICloudReminder={handleDismissICloudReminder}
             />
           ) : null}
 

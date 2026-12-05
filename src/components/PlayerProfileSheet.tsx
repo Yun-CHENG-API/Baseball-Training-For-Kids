@@ -3,15 +3,20 @@ import {
   Building2,
   Camera,
   Check,
+  ChevronDown,
   Cloud,
   CloudOff,
+  Copy,
+  Download,
   Edit3,
+  HardDrive,
   Loader2,
   LogIn,
   LogOut,
   MapPin,
   RefreshCw,
   RotateCcw,
+  Share,
   ShieldCheck,
   Sparkles,
   Upload,
@@ -21,6 +26,7 @@ import type { User } from 'firebase/auth';
 import type {
   CloudSyncStatus,
   ComputedPlayerRatings,
+  OneDriveSyncState,
   PlayerProfile,
   PlayerStatKey,
 } from '../types';
@@ -43,6 +49,14 @@ interface PlayerProfileSheetProps {
   onUpdateAvatar: (dataUrl: string | null) => void;
   ratings: ComputedPlayerRatings;
   onUpdateProfile: (next: PlayerProfile) => void;
+  oneDrive: OneDriveSyncState;
+  onConnectOneDrive: () => Promise<void>;
+  onBackupOneDriveNow: () => Promise<{ ok: boolean; message: string }>;
+  onRestoreOneDrive: () => Promise<{ ok: boolean; message: string }>;
+  onDisconnectOneDrive: () => Promise<void>;
+  lastIcloudBackupAt: number | null;
+  onBackupToICloud: () => Promise<{ ok: boolean; message: string }>;
+  onImportJsonBackup: (rawJson: string) => { ok: boolean; message: string };
   user: User | null;
   authReady: boolean;
   syncStatus: CloudSyncStatus;
@@ -119,6 +133,14 @@ export function PlayerProfileSheet({
   onUpdateAvatar,
   ratings,
   onUpdateProfile,
+  oneDrive,
+  onConnectOneDrive,
+  onBackupOneDriveNow,
+  onRestoreOneDrive,
+  onDisconnectOneDrive,
+  lastIcloudBackupAt,
+  onBackupToICloud,
+  onImportJsonBackup,
   user,
   authReady,
   syncStatus,
@@ -137,6 +159,20 @@ export function PlayerProfileSheet({
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const iCloudImportRef = useRef<HTMLInputElement | null>(null);
+  const [cloudNotice, setCloudNotice] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [oneDriveBusy, setOneDriveBusy] = useState<
+    'connect' | 'backup' | 'restore' | 'disconnect' | null
+  >(null);
+  const [iCloudBusy, setICloudBusy] = useState(false);
+  const [showOneDriveSetup, setShowOneDriveSetup] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
+  const [showOneDriveSection, setShowOneDriveSection] = useState(false);
+  const [showDomainGuide, setShowDomainGuide] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [inputValues, setInputValues] = useState<
     Partial<Record<PlayerStatKey, string>>
   >({});
@@ -1391,164 +1427,520 @@ export function PlayerProfileSheet({
             </div>
           </section>
 
-          {/* 4. Multi-Device Cloud Account & Sync Card */}
-          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    user
-                      ? 'bg-[#EDF8F1] text-[#12803E]'
-                      : 'bg-light-surface-container-low text-light-primary'
-                  }`}
-                >
-                  {user ? (
-                    <Cloud className="w-4 h-4" />
-                  ) : (
-                    <CloudOff className="w-4 h-4" />
-                  )}
-                </div>
-                <div>
-                  <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
-                    多设备云端同步
-                  </h3>
-                  <p className="text-[11px] text-light-on-surface-variant">
-                    {user
-                      ? '手机与 iPad 自动同步训练进度与属性卡'
-                      : '登录后自动云端备份，换设备不丢记录'}
-                  </p>
-                </div>
-              </div>
+          {/* 4. Multi-Cloud Sync (Primary: Google Real-Time Sync + iCloud Drive + Optional OneDrive) */}
+          <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-2xl p-4 space-y-3.5">
+            {(() => {
+              const unauthorizedDomain = syncError?.startsWith('UNAUTHORIZED_DOMAIN:')
+                ? syncError.slice('UNAUTHORIZED_DOMAIN:'.length)
+                : null;
+              const currentHost =
+                unauthorizedDomain ||
+                (typeof window !== 'undefined' ? window.location.hostname : '');
+              const plainSyncError = unauthorizedDomain ? null : syncError;
 
-              {user ? (
-                <span
-                  className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                    syncStatus === 'synced'
-                      ? 'bg-[#EDF8F1] text-[#115E30]'
-                      : syncStatus === 'error'
-                        ? 'bg-[#FFF2F0] text-[#931F0E]'
-                        : 'bg-[#FEF7E6] text-[#92400E]'
-                  }`}
-                >
-                  {syncStatus === 'synced'
-                    ? '已云端同步'
-                    : syncStatus === 'syncing' || syncStatus === 'connecting'
-                      ? '同步中...'
-                      : syncStatus === 'error'
-                        ? '同步异常'
-                        : '本地模式'}
-                </span>
-              ) : null}
-            </div>
+              return (
+                <>
+                  {/* Primary: Google Cloud Real-Time Sync */}
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            user
+                              ? 'bg-[#EDF8F1] text-[#12803E]'
+                              : 'bg-light-surface-container-low text-light-primary'
+                          }`}
+                        >
+                          {user ? (
+                            <Cloud className="w-4 h-4" />
+                          ) : (
+                            <CloudOff className="w-4 h-4" />
+                          )}
+                        </div>
+                        <div>
+                          <h3 className="font-headline text-sm font-extrabold text-light-on-surface">
+                            Google 云端实时同步
+                          </h3>
+                          <p className="text-[11px] text-light-on-surface-variant">
+                            {user
+                              ? 'U10→U12 全年打卡、能力快照、关注球星与头像自动跨设备同步'
+                              : '登录 Google 账号后自动实时保存，手机 / iPad 换机秒级恢复'}
+                          </p>
+                        </div>
+                      </div>
 
-            {!authReady ? (
-              <div className="flex items-center gap-2 text-xs text-light-on-surface-variant py-2">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>正在检测云端登录状态...</span>
-              </div>
-            ) : user ? (
-              <div className="space-y-3">
-                <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-light-surface border border-light-outline-variant/70">
-                  {user.photoURL ? (
-                    <img
-                      src={user.photoURL}
-                      alt={user.displayName || 'Google 头像'}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full object-cover border border-light-outline-variant shrink-0"
+                      {user ? (
+                        <span
+                          className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                            syncStatus === 'synced'
+                              ? 'bg-[#EDF8F1] text-[#115E30]'
+                              : syncStatus === 'error'
+                                ? 'bg-[#FFF2F0] text-[#931F0E]'
+                                : 'bg-[#EEF2F7] text-[#1C2D4A]'
+                          }`}
+                        >
+                          {syncStatus === 'syncing'
+                            ? '同步中...'
+                            : syncStatus === 'connecting'
+                              ? '连接中...'
+                              : syncStatus === 'error'
+                                ? '同步异常'
+                                : '实时同步中'}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {!authReady ? (
+                      <div className="flex items-center gap-2 text-xs text-light-on-surface-variant py-1">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>正在检测 Google 登录状态...</span>
+                      </div>
+                    ) : user ? (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F4FAF6] border border-[#C6E8D2]">
+                          <div className="w-9 h-9 rounded-full bg-[#12803E] text-white font-bold text-xs flex items-center justify-center shrink-0">
+                            {(user.displayName || user.email || 'G')
+                              .slice(0, 1)
+                              .toUpperCase()}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-light-on-surface truncate">
+                              {user.displayName || '俱乐部家长账号'}
+                            </div>
+                            <div className="text-[11px] text-light-on-surface-variant truncate">
+                              {user.email}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div className="text-[10px] text-light-on-surface-variant">
+                              上次同步
+                            </div>
+                            <div className="font-mono text-[11px] font-semibold text-light-on-surface tabular-nums">
+                              {formatSyncTime(lastCloudSyncAt)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {plainSyncError ? (
+                          <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
+                            {plainSyncError}
+                          </p>
+                        ) : null}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={syncStatus === 'syncing'}
+                            onClick={() => {
+                              setCloudNotice(null);
+                              void onForceCloudSync().then(() => {
+                                setCloudNotice({
+                                  tone: 'ok',
+                                  text: '已将最新 U10→U12 成长档案与头像同步至 Google 云端！',
+                                });
+                              });
+                            }}
+                            className="min-h-[40px] rounded-xl bg-[#12803E] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${
+                                syncStatus === 'syncing' ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>立即同步</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={signingOut}
+                            onClick={() => {
+                              void handleSignOutClick();
+                            }}
+                            className="min-h-[40px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
+                          >
+                            <LogOut className="w-3.5 h-3.5" />
+                            <span>{signingOut ? '退出中...' : '退出登录'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <button
+                          type="button"
+                          disabled={signingIn}
+                          onClick={() => {
+                            setCloudNotice(null);
+                            void handleGoogleLoginClick();
+                          }}
+                          className="w-full min-h-[44px] rounded-2xl bg-[#1C2D4A] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60 shadow-xs"
+                        >
+                          {signingIn ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <LogIn className="w-4 h-4" />
+                          )}
+                          <span>
+                            {signingIn
+                              ? '正在打开 Google 登录...'
+                              : '使用 Google 账号开启云端实时同步'}
+                          </span>
+                        </button>
+
+                        {plainSyncError ? (
+                          <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
+                            {plainSyncError}
+                          </p>
+                        ) : null}
+
+                        {unauthorizedDomain || showDomainGuide ? (
+                          <div className="rounded-xl bg-[#FEF7E6] border border-[#F3D79B] p-3 space-y-2 text-[11px] text-[#5C3D06]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#92400E]">
+                                {unauthorizedDomain
+                                  ? '当前网址尚未加入 Firebase 授权域名'
+                                  : '在 Render 线上网址开启 Google 登录（仅需 1 步）'}
+                              </span>
+                              {!unauthorizedDomain ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowDomainGuide(false)}
+                                  className="text-[10px] text-[#92400E] underline"
+                                >
+                                  收起
+                                </button>
+                              ) : null}
+                            </div>
+                            <p className="leading-relaxed">
+                              复制下方域名，点开 Firebase 控制台 → <strong>Authentication → Settings → Authorized domains</strong> → 点「Add domain」粘贴保存即可立即登录：
+                            </p>
+                            {currentHost ? (
+                              <div className="flex items-center gap-1.5 bg-white border border-[#F3D79B] rounded-lg px-2.5 py-1.5">
+                                <code className="text-[11px] font-mono text-[#1C2D4A] truncate flex-1">
+                                  {currentHost}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(currentHost);
+                                    setCopiedDomain(true);
+                                    window.setTimeout(() => setCopiedDomain(false), 1800);
+                                  }}
+                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FEF7E6] text-[#92400E] text-[10px] font-semibold active:scale-95"
+                                >
+                                  {copiedDomain ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedDomain ? '已复制' : '复制域名'}</span>
+                                </button>
+                              </div>
+                            ) : null}
+                            <a
+                              href="https://console.firebase.google.com/project/consummate-facet-44cnq/authentication/settings"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-[#1C2D4A] underline underline-offset-2"
+                            >
+                              前往 Firebase 控制台授权域名设置 →
+                            </a>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowDomainGuide(true)}
+                            className="text-[11px] text-light-on-surface-variant underline underline-offset-2"
+                          >
+                            在 Render 线上网址无法登录？查看 1 步域名授权指引
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Secondary: iCloud Drive One-Tap Backup (Zero Config) */}
+                  <div className="border-t border-light-outline-variant/60 pt-3 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-9 h-9 rounded-xl bg-light-surface-container-low text-light-on-surface flex items-center justify-center shrink-0">
+                          <HardDrive className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h4 className="font-headline text-sm font-extrabold text-light-on-surface">
+                            iCloud 云盘一键备份（双保险）
+                          </h4>
+                          <p className="text-[11px] text-light-on-surface-variant">
+                            调用 iPhone 原生「存储到文件」导出完整档案到 iCloud Drive
+                          </p>
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[10px] text-light-on-surface-variant tabular-nums">
+                        {lastIcloudBackupAt ? formatSyncTime(lastIcloudBackupAt) : '未备份'}
+                      </span>
+                    </div>
+
+                    <input
+                      ref={iCloudImportRef}
+                      type="file"
+                      accept="application/json,.json"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const text = typeof reader.result === 'string' ? reader.result : '';
+                          const res = onImportJsonBackup(text);
+                          setCloudNotice({
+                            tone: res.ok ? 'ok' : 'err',
+                            text: res.message,
+                          });
+                        };
+                        reader.readAsText(file, 'utf-8');
+                      }}
+                      className="hidden"
                     />
-                  ) : (
-                    <div className="w-9 h-9 rounded-full bg-light-primary text-light-on-primary font-bold text-xs flex items-center justify-center shrink-0">
-                      {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-light-on-surface truncate">
-                      {user.displayName || '俱乐部家长账号'}
-                    </div>
-                    <div className="text-[11px] text-light-on-surface-variant truncate">
-                      {user.email}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={iCloudBusy}
+                        onClick={async () => {
+                          setICloudBusy(true);
+                          setCloudNotice(null);
+                          try {
+                            const res = await onBackupToICloud();
+                            setCloudNotice({
+                              tone: res.ok ? 'ok' : 'err',
+                              text: res.message,
+                            });
+                          } finally {
+                            setICloudBusy(false);
+                          }
+                        }}
+                        className="min-h-[40px] px-3 rounded-xl bg-light-primary text-light-on-primary text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-95 disabled:opacity-60"
+                      >
+                        {iCloudBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Share className="w-3.5 h-3.5" />
+                        )}
+                        <span>存入 iCloud 云盘</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => iCloudImportRef.current?.click()}
+                        className="min-h-[40px] px-3 rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-95"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>从 iCloud 恢复</span>
+                      </button>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[10px] text-light-on-surface-variant">
-                      上次同步
-                    </div>
-                    <div className="font-mono text-[11px] font-semibold text-light-on-surface tabular-nums">
-                      {formatSyncTime(lastCloudSyncAt)}
-                    </div>
-                  </div>
-                </div>
 
-                {syncError ? (
-                  <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
-                    {syncError}
-                  </p>
-                ) : null}
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={syncStatus === 'syncing'}
-                    onClick={() => {
-                      void onForceCloudSync();
-                    }}
-                    className="min-h-[40px] rounded-xl bg-[#EDF8F1] border border-[#BBE5CB] text-[#115E30] text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        syncStatus === 'syncing' ? 'animate-spin' : ''
+                  {cloudNotice ? (
+                    <p
+                      role="status"
+                      className={`text-[11px] px-3 py-2 rounded-xl border ${
+                        cloudNotice.tone === 'ok'
+                          ? 'bg-[#EDF8F1] border-[#BBE5CB] text-[#115E30]'
+                          : 'bg-[#FFF2F0] border-[#F5C2C0] text-[#931F0E]'
                       }`}
-                    />
-                    <span>立即同步</span>
-                  </button>
+                    >
+                      {cloudNotice.text}
+                    </p>
+                  ) : null}
 
-                  <button
-                    type="button"
-                    disabled={signingOut}
-                    onClick={() => {
-                      void handleSignOutClick();
-                    }}
-                    className="min-h-[40px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform disabled:opacity-60"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{signingOut ? '退出中...' : '退出登录'}</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {syncError ? (
-                  <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
-                    {syncError}
-                  </p>
-                ) : null}
+                  {/* Collapsible Optional OneDrive Auto-Sync */}
+                  <div className="border-t border-light-outline-variant/60 pt-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowOneDriveSection((v) => !v)}
+                      className="w-full flex items-center justify-between text-[11px] text-light-on-surface-variant py-1"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Cloud
+                          className={`w-3.5 h-3.5 ${
+                            oneDrive.connected ? 'text-[#0067B8]' : ''
+                          }`}
+                        />
+                        <span>
+                          其他方式：OneDrive 自动同步
+                          {oneDrive.connected && oneDrive.account
+                            ? `（已连接 ${oneDrive.account.displayName}）`
+                            : '（可选）'}
+                        </span>
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          showOneDriveSection ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
 
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => {
-                    void handleGoogleLoginClick();
-                  }}
-                  className="w-full min-h-[44px] rounded-2xl bg-light-primary text-light-on-primary text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform disabled:opacity-60 shadow-xs"
-                >
-                  {signingIn ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <LogIn className="w-4 h-4" />
-                  )}
-                  <span>
-                    {signingIn
-                      ? '正在连接 Google 账号...'
-                      : '使用 Google 账号开启云端同步'}
-                  </span>
-                </button>
+                    {showOneDriveSection ? (
+                      <div className="pt-2.5 space-y-2.5">
+                        {oneDrive.connected && oneDrive.account ? (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F4F8FC] border border-[#CFE3F8]">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-bold text-light-on-surface truncate">
+                                  {oneDrive.account.displayName}
+                                </div>
+                                <div className="text-[11px] text-light-on-surface-variant truncate">
+                                  {oneDrive.account.email || 'Microsoft OneDrive'}
+                                </div>
+                              </div>
+                              <div className="text-right shrink-0 font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                                {formatSyncTime(oneDrive.lastBackupAt)}
+                              </div>
+                            </div>
 
-                <div className="flex items-center gap-1.5 text-[10px] text-light-on-surface-variant">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#12803E] shrink-0" />
-                  <span>仅本人账号可访问私人训练数据，离线时仍保留本地记录。</span>
-                </div>
-              </div>
-            )}
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <button
+                                type="button"
+                                disabled={oneDriveBusy !== null || oneDrive.status === 'syncing'}
+                                onClick={async () => {
+                                  setOneDriveBusy('backup');
+                                  setCloudNotice(null);
+                                  try {
+                                    const res = await onBackupOneDriveNow();
+                                    setCloudNotice({
+                                      tone: res.ok ? 'ok' : 'err',
+                                      text: res.message,
+                                    });
+                                  } finally {
+                                    setOneDriveBusy(null);
+                                  }
+                                }}
+                                className="min-h-[36px] px-2 rounded-xl bg-[#0067B8] text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 active:scale-95 disabled:opacity-60"
+                              >
+                                <RefreshCw
+                                  className={`w-3.5 h-3.5 ${
+                                    oneDriveBusy === 'backup' || oneDrive.status === 'syncing'
+                                      ? 'animate-spin'
+                                      : ''
+                                  }`}
+                                />
+                                <span>立即同步</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={oneDriveBusy !== null}
+                                onClick={async () => {
+                                  setOneDriveBusy('restore');
+                                  setCloudNotice(null);
+                                  try {
+                                    const res = await onRestoreOneDrive();
+                                    setCloudNotice({
+                                      tone: res.ok ? 'ok' : 'err',
+                                      text: res.message,
+                                    });
+                                  } finally {
+                                    setOneDriveBusy(null);
+                                  }
+                                }}
+                                className="min-h-[36px] px-2 rounded-xl bg-[#EDF8F1] border border-[#BBE5CB] text-[#115E30] text-[11px] font-semibold inline-flex items-center justify-center gap-1 active:scale-95 disabled:opacity-60"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>云端恢复</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={oneDriveBusy !== null}
+                                onClick={async () => {
+                                  setOneDriveBusy('disconnect');
+                                  setCloudNotice(null);
+                                  try {
+                                    await onDisconnectOneDrive();
+                                    setCloudNotice({
+                                      tone: 'ok',
+                                      text: '已断开 OneDrive 连接，本地数据完整保留。',
+                                    });
+                                  } finally {
+                                    setOneDriveBusy(null);
+                                  }
+                                }}
+                                className="min-h-[36px] px-2 rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-[11px] font-semibold inline-flex items-center justify-center gap-1 active:scale-95 disabled:opacity-60"
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                <span>断开</span>
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              disabled={oneDriveBusy !== null || oneDrive.status === 'connecting'}
+                              onClick={async () => {
+                                setOneDriveBusy('connect');
+                                setCloudNotice(null);
+                                try {
+                                  await onConnectOneDrive();
+                                } finally {
+                                  setOneDriveBusy(null);
+                                }
+                              }}
+                              className="w-full min-h-[40px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] disabled:opacity-60"
+                            >
+                              {oneDriveBusy === 'connect' || oneDrive.status === 'connecting' ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Cloud className="w-3.5 h-3.5 text-[#0067B8]" />
+                              )}
+                              <span>连接微软 OneDrive 账号</span>
+                            </button>
+
+                            {(!oneDrive.configured || showOneDriveSetup) && oneDrive.redirectUri ? (
+                              <div className="flex items-center gap-1.5 bg-[#F4F8FC] border border-[#CFE3F8] rounded-lg px-2.5 py-1.5">
+                                <code className="text-[10px] font-mono text-[#0067B8] truncate flex-1">
+                                  {oneDrive.redirectUri}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(oneDrive.redirectUri);
+                                    setCopiedRedirect(true);
+                                    window.setTimeout(() => setCopiedRedirect(false), 1800);
+                                  }}
+                                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E6F2FF] text-[#0067B8] text-[10px] font-semibold"
+                                >
+                                  {copiedRedirect ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                  <span>{copiedRedirect ? '已复制' : '复制'}</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setShowOneDriveSetup(true)}
+                                className="text-[10px] text-light-on-surface-variant underline"
+                              >
+                                查看 OneDrive 回调地址
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {oneDrive.error ? (
+                          <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
+                            {oneDrive.error}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-[10px] text-light-on-surface-variant">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#12803E] shrink-0" />
+                    <span>云端档案仅对本人已验证账号可见，所有 U10→U12 成长数据私密隔离。</span>
+                  </div>
+                </>
+              );
+            })()}
           </section>
         </div>
       </div>

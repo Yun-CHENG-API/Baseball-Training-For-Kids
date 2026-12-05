@@ -2,7 +2,7 @@
   "entities": {
     "UserTrainingProfile": {
       "title": "UserTrainingProfile",
-      "description": "Per-user youth baseball training progress, PES-style player attribute card, Pitch Smart logs, AI form diagnostics, and YouTube synced favorites.",
+      "description": "Per-user U10-to-U12 youth baseball training archive, PES-style player attribute card, Pitch Smart logs, AI form diagnostics, growth snapshots, followed MLB stars, and YouTube synced favorites.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -25,7 +25,7 @@
         },
         "sessions": {
           "type": "array",
-          "description": "Recorded and AI-analyzed swing/pitch sessions (max 30)."
+          "description": "Recorded and AI-analyzed swing/pitch sessions across seasons (max 120)."
         },
         "formFindings": {
           "type": "array",
@@ -33,11 +33,23 @@
         },
         "pitchLogs": {
           "type": "array",
-          "description": "Pitch Smart U10 pitch-count history entries (max 60)."
+          "description": "Pitch Smart U10-U12 pitch-count history entries across seasons (max 400)."
         },
         "checkIns": {
           "type": "array",
-          "description": "Daily training check-in records for streak and monthly calendar (max 90)."
+          "description": "Multi-year daily training check-in records for U10-U12 streak, calendar, and trends (max 1200)."
+        },
+        "statSnapshots": {
+          "type": "array",
+          "description": "Quarterly U10-U12 PES rating and height growth snapshots (max 60)."
+        },
+        "followedStarIds": {
+          "type": "array",
+          "description": "Followed MLB star IDs such as San Diego Padres and Ohtani (max 40)."
+        },
+        "customMlbStars": {
+          "type": "array",
+          "description": "User-added custom MLB favorite star cards (max 30)."
         },
         "savedProIds": {
           "type": "array",
@@ -93,6 +105,35 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserAvatarAsset": {
+      "title": "UserAvatarAsset",
+      "description": "Compact compressed JPEG/PNG/WebP custom player avatar stored separately so daily training writes stay small and quota-efficient.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning athlete/parent account.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Compressed 256x256 JPEG/PNG/WebP data URL or empty string when reset.",
+          "maxLength": 150000,
+          "pattern": "^(|data:image/(jpeg|png|webp);base64,.*)$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest avatar update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "avatarUrl",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -100,7 +141,13 @@
       "schema": {
         "$ref": "#/entities/UserTrainingProfile"
       },
-      "description": "Private owner-only multi-device sync document storing the user's athlete profile, PES attributes, and training history."
+      "description": "Private owner-only multi-device sync document storing the user's U10-U12 athlete profile, PES attributes, snapshots, MLB stars, and training history."
+    },
+    "/users/{userId}/assets/{assetId}": {
+      "schema": {
+        "$ref": "#/entities/UserAvatarAsset"
+      },
+      "description": "Private owner-only subcollection storing compact custom avatar asset (assetId = 'avatar') isolated from frequent training document writes."
     }
   }
 }

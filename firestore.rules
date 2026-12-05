@@ -31,6 +31,11 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isParentUserOwner(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
     function isValidPlayerProfile(profile) {
       return profile is map
         && profile.keys().hasAll(['name', 'jerseyNumber', 'position', 'batsThrows', 'ageGroup', 'baseStats'])
@@ -116,6 +121,9 @@ service cloud.firestore {
           'formFindings',
           'pitchLogs',
           'checkIns',
+          'statSnapshots',
+          'followedStarIds',
+          'customMlbStars',
           'savedProIds',
           'proBreakdowns',
           'lastProSyncAt',
@@ -131,10 +139,13 @@ service cloud.firestore {
         && isValidPlayerProfile(data.playerProfile)
         && isValidMapList(data.drills, 30)
         && isValidMapList(data.rules, 20)
-        && isValidMapList(data.sessions, 30)
+        && isValidMapList(data.sessions, 120)
         && isValidMapList(data.formFindings, 20)
-        && isValidMapList(data.pitchLogs, 60)
-        && isValidMapList(data.checkIns, 90)
+        && isValidMapList(data.pitchLogs, 400)
+        && isValidMapList(data.checkIns, 1200)
+        && (!('statSnapshots' in data) || isValidMapList(data.statSnapshots, 60))
+        && (!('followedStarIds' in data) || isValidStringList(data.followedStarIds, 40))
+        && (!('customMlbStars' in data) || isValidMapList(data.customMlbStars, 30))
         && isValidStringList(data.savedProIds, 40)
         && isValidMapList(data.proBreakdowns, 30)
         && data.lastProSyncAt is number && data.lastProSyncAt >= 0
@@ -142,6 +153,18 @@ service cloud.firestore {
         && data.syncGeneration is number && data.syncGeneration >= 0 && data.syncGeneration <= 100000
         && data.hasUnreadHighlights is bool
         && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAvatarAsset(data, userId) {
+      return data.keys().hasAll(['ownerId', 'avatarUrl', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'avatarUrl', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.avatarUrl is string
+        && data.avatarUrl.size() <= 150000
+        && (data.avatarUrl == '' || data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
         && data.updatedAt is timestamp;
     }
 
@@ -169,6 +192,9 @@ service cloud.firestore {
           'formFindings',
           'pitchLogs',
           'checkIns',
+          'statSnapshots',
+          'followedStarIds',
+          'customMlbStars',
           'savedProIds',
           'proBreakdowns',
           'lastProSyncAt',
@@ -179,6 +205,39 @@ service cloud.firestore {
         ]);
 
       allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /assets/{assetId} {
+        allow get: if isValidId(userId)
+          && isValidId(assetId)
+          && assetId == 'avatar'
+          && isOwner(userId)
+          && isParentUserOwner(userId);
+        allow list: if false;
+
+        allow create: if isValidId(userId)
+          && isValidId(assetId)
+          && assetId == 'avatar'
+          && isOwner(userId)
+          && isValidAvatarAsset(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && isParentUserOwner(userId);
+
+        allow update: if isValidId(userId)
+          && isValidId(assetId)
+          && assetId == 'avatar'
+          && isOwner(userId)
+          && isValidAvatarAsset(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['avatarUrl', 'updatedAt'])
+          && isParentUserOwner(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(assetId)
+          && assetId == 'avatar'
+          && isOwner(userId)
+          && isParentUserOwner(userId);
+      }
     }
   }
 }
