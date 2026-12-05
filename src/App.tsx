@@ -13,6 +13,10 @@ import {
 import type {
   AppView,
   BaseballRule,
+  ClubCheer,
+  ClubCheerKind,
+  ClubMemberCard,
+  ClubSquad,
   CloudSyncStatus,
   DailyDrill,
   FormFinding,
@@ -27,6 +31,8 @@ import type {
   StatSnapshot,
   SyncIntervalDays,
   TrainingCheckIn,
+  TrainingPhotoMoment,
+  TrainingPhotoTag,
 } from './types';
 import {
   BATTING_ROUNDS,
@@ -73,11 +79,28 @@ import {
   shareBackupToICloud,
   uploadOneDriveBackup,
 } from './utils/cloudBackup';
+import {
+  computeWeeklyEffortSummary,
+  createClubSquad,
+  deleteTrainingPhotoMoment,
+  joinClubSquad,
+  leaveClubSquad,
+  loadClubDashboard,
+  loadLocalPhotoMoments,
+  loadPersonalCloudMoments,
+  normalizeClubCode,
+  sendTeammateCheer,
+  setTeammateCaptainRole,
+  syncMyClubMemberCard,
+  uploadTrainingPhotoMoment,
+} from './utils/clubService';
 import { AppShell } from './components/AppShell';
 import { DailyTrainingHub } from './components/DailyTrainingHub';
 import { BattingPracticePlanner } from './components/BattingPracticePlanner';
 import { PitchingDrillBuilder } from './components/PitchingDrillBuilder';
 import { FormLab } from './components/FormLab';
+import { TeamClubView } from './components/TeamClubView';
+import { PhotoUploadSheet } from './components/PhotoUploadSheet';
 import { RulesQuiz } from './components/RulesQuiz';
 import { ProPlayersView } from './components/ProPlayersView';
 import { PlayerProfileSheet } from './components/PlayerProfileSheet';
@@ -234,6 +257,8 @@ interface SavedAppState {
   syncIntervalDays?: SyncIntervalDays;
   syncGeneration?: number;
   hasUnreadHighlights?: boolean;
+  activeClubCode?: string;
+  roleModelUid?: string;
 }
 
 function loadSavedState(): SavedAppState | null {
@@ -362,6 +387,23 @@ export default function App() {
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [cloudSyncError, setCloudSyncError] = useState<string | null>(null);
 
+  // Youth Baseball Club Squad, Local Role Model & Training Photo Wall State
+  const [activeClubCode, setActiveClubCode] = useState<string>(() =>
+    normalizeClubCode(saved?.activeClubCode ?? ''),
+  );
+  const [roleModelUid, setRoleModelUid] = useState<string>(() =>
+    typeof saved?.roleModelUid === 'string' ? saved.roleModelUid.trim() : '',
+  );
+  const [activeClub, setActiveClub] = useState<ClubSquad | null>(null);
+  const [clubMembers, setClubMembers] = useState<ClubMemberCard[]>([]);
+  const [clubCheers, setClubCheers] = useState<ClubCheer[]>([]);
+  const [clubMoments, setClubMoments] = useState<TrainingPhotoMoment[]>([]);
+  const [personalMoments, setPersonalMoments] = useState<TrainingPhotoMoment[]>([]);
+  const [loadingClub, setLoadingClub] = useState(false);
+  const [clubError, setClubError] = useState<string | null>(null);
+  const [photoUploadOpen, setPhotoUploadOpen] = useState(false);
+  const lastClubCardSyncJsonRef = useRef<string>('');
+
   // OneDrive Automatic Sync (in-memory session token only; never stored in localStorage)
   const [oneDriveSessionToken, setOneDriveSessionToken] = useState<string | null>(null);
   const oneDriveSessionTokenRef = useRef<string | null>(null);
@@ -416,6 +458,8 @@ export default function App() {
 
   const cloudDocExistsRef = useRef(false);
   const existingDocNeedsMigrationRef = useRef(false);
+  const isMigratingCloudDocRef = useRef(false);
+  const cloudWriteInFlightRef = useRef<Promise<boolean> | null>(null);
   const hasSeededCloudRef = useRef(false);
   const lastSyncedCloudJsonRef = useRef<string | null>(null);
   const lastSyncedServerTimeRef = useRef<number>(0);
@@ -470,6 +514,8 @@ export default function App() {
       syncIntervalDays,
       syncGeneration,
       hasUnreadHighlights,
+      activeClubCode,
+      roleModelUid,
     });
   }, [
     playerProfile,
@@ -488,6 +534,8 @@ export default function App() {
     syncIntervalDays,
     syncGeneration,
     hasUnreadHighlights,
+    activeClubCode,
+    roleModelUid,
   ]);
 
   const latestPayloadRef = useRef<SyncableTrainingPayload>(
@@ -515,6 +563,8 @@ export default function App() {
     syncIntervalDays,
     syncGeneration,
     hasUnreadHighlights,
+    activeClubCode,
+    roleModelUid,
   ]);
 
   const saveAvatarToFirestore = useCallback(
@@ -581,88 +631,180 @@ export default function App() {
       payloadToWrite: SyncableTrainingPayload,
       mode: 'create' | 'update',
     ): Promise<boolean> => {
-      const docPath = `users/${uid}`;
-      const userDocRef = doc(db, 'users', uid);
-      const serialized = JSON.stringify(payloadToWrite);
-
-      hasPendingLocalCloudWriteRef.current = true;
-      lastLocalMutationAtRef.current = Date.now();
-      setCloudSyncStatus('syncing');
-
-      try {
-        const sanitizedPayload = sanitizeTrainingPayloadForCloud(payloadToWrite);
-        const writeCreate = async () => {
-          await setDoc(userDocRef, {
-            ...sanitizedPayload,
-            ownerId: uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-          cloudDocExistsRef.current = true;
-          existingDocNeedsMigrationRef.current = false;
-        };
-
-        if (mode === 'update') {
+      // Serialize concurrent cloud writes so rapid edits or migration never race each other
+      const prevWrite = cloudWriteInFlightRef.current;
+      const runWrite = async (): Promise<boolean> => {
+        if (prevWrite) {
           try {
+            await prevWrite;
+          } catch {
+            // Continue with the latest payload even if previous write failed
+          }
+        }
+
+        const currentUser = auth.currentUser;
+        if (!currentUser || currentUser.uid !== uid) {
+          return false;
+        }
+        if (currentUser.emailVerified === false) {
+          setCloudSyncStatus('error');
+          setCloudSyncError(
+            '当前 Google 账号邮箱尚未完成验证，请退出后重新登录已验证的 Google 账号。',
+          );
+          return false;
+        }
+
+        const docPath = `users/${uid}`;
+        const userDocRef = doc(db, 'users', uid);
+        const serialized = JSON.stringify(payloadToWrite);
+
+        hasPendingLocalCloudWriteRef.current = true;
+        lastLocalMutationAtRef.current = Date.now();
+        setCloudSyncStatus('syncing');
+
+        let activeStage: 'create' | 'update' | 'migrate' = mode;
+
+        try {
+          const sanitizedPayload = sanitizeTrainingPayloadForCloud(payloadToWrite);
+          const writeCreate = async () => {
+            await setDoc(userDocRef, {
+              ...sanitizedPayload,
+              ownerId: uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            cloudDocExistsRef.current = true;
+            existingDocNeedsMigrationRef.current = false;
+            hasSeededCloudRef.current = true;
+          };
+
+          const migrateAndCreate = async () => {
+            activeStage = 'migrate';
+            isMigratingCloudDocRef.current = true;
+            hasSeededCloudRef.current = true;
+            try {
+              try {
+                await deleteDoc(userDocRef);
+              } catch (delErr) {
+                const delCode =
+                  typeof (delErr as { code?: unknown })?.code === 'string'
+                    ? (delErr as { code: string }).code
+                    : '';
+                if (delCode && delCode !== 'not-found') {
+                  throw delErr;
+                }
+              }
+              await writeCreate();
+            } finally {
+              isMigratingCloudDocRef.current = false;
+            }
+          };
+
+          const writeUpdate = async () => {
             await updateDoc(userDocRef, {
               ...sanitizedPayload,
               updatedAt: serverTimestamp(),
             });
-          } catch (updateErr) {
-            const updateCode =
-              typeof (updateErr as { code?: unknown })?.code === 'string'
-                ? (updateErr as { code: string }).code
-                : '';
-            if (updateCode === 'not-found') {
-              await writeCreate();
-            } else if (
-              updateCode === 'permission-denied' &&
-              existingDocNeedsMigrationRef.current
-            ) {
-              // Self-heal legacy user docs that carry deprecated keys or missing createdAt/ownerId
-              await deleteDoc(userDocRef);
-              await writeCreate();
+            cloudDocExistsRef.current = true;
+            existingDocNeedsMigrationRef.current = false;
+          };
+
+          if (mode === 'update') {
+            if (existingDocNeedsMigrationRef.current) {
+              await migrateAndCreate();
             } else {
-              throw updateErr;
+              try {
+                await writeUpdate();
+              } catch (updateErr) {
+                const updateCode =
+                  typeof (updateErr as { code?: unknown })?.code === 'string'
+                    ? (updateErr as { code: string }).code
+                    : '';
+                if (updateCode === 'not-found') {
+                  activeStage = 'create';
+                  await writeCreate();
+                } else if (updateCode === 'permission-denied') {
+                  // Self-heal legacy/malformed user docs (deprecated keys, missing/non-Timestamp createdAt, etc.)
+                  await migrateAndCreate();
+                } else {
+                  throw updateErr;
+                }
+              }
+            }
+          } else {
+            try {
+              await writeCreate();
+            } catch (createErr) {
+              const createCode =
+                typeof (createErr as { code?: unknown })?.code === 'string'
+                  ? (createErr as { code: string }).code
+                  : '';
+              if (createCode === 'permission-denied') {
+                // Doc may already exist on the server (so setDoc hit allow update and failed immutable createdAt)
+                try {
+                  activeStage = 'update';
+                  await writeUpdate();
+                } catch (fallbackUpdateErr) {
+                  const fbCode =
+                    typeof (fallbackUpdateErr as { code?: unknown })?.code === 'string'
+                      ? (fallbackUpdateErr as { code: string }).code
+                      : '';
+                  if (fbCode === 'permission-denied') {
+                    await migrateAndCreate();
+                  } else {
+                    throw fallbackUpdateErr;
+                  }
+                }
+              } else {
+                throw createErr;
+              }
             }
           }
-        } else {
-          await writeCreate();
-        }
 
-        lastSyncedCloudJsonRef.current = serialized;
-        lastLocalMutationAtRef.current = Date.now();
-        hasInitialHydratedRef.current = true;
-        if (JSON.stringify(latestPayloadRef.current) === serialized) {
+          lastSyncedCloudJsonRef.current = serialized;
+          lastLocalMutationAtRef.current = Date.now();
+          hasInitialHydratedRef.current = true;
+          if (JSON.stringify(latestPayloadRef.current) === serialized) {
+            hasPendingLocalCloudWriteRef.current = false;
+            setCloudDirty(false);
+          }
+          setCloudSyncStatus('synced');
+          setLastCloudSyncAt(Date.now());
+          setCloudSyncError(null);
+          return true;
+        } catch (err) {
+          // Keep cloudDirtyRef = true so Firestore's rollback snapshot NEVER overwrites newer local edits
           hasPendingLocalCloudWriteRef.current = false;
-          setCloudDirty(false);
+          const code =
+            typeof (err as { code?: unknown })?.code === 'string'
+              ? (err as { code: string }).code
+              : '';
+          try {
+            handleFirestoreError(
+              err,
+              activeStage === 'update' ? OperationType.UPDATE : OperationType.CREATE,
+              docPath,
+            );
+          } catch {
+            setCloudSyncStatus('error');
+            setCloudSyncError(
+              code
+                ? `云端保存未完成（${code}/${activeStage}），您的修改已安全保留在本机，可稍后点「立即同步」。`
+                : '自动保存至云端失败，您的修改已安全保留在本机，可稍后点「立即同步」。',
+            );
+          }
+          return false;
         }
-        setCloudSyncStatus('synced');
-        setLastCloudSyncAt(Date.now());
-        setCloudSyncError(null);
-        return true;
-      } catch (err) {
-        // Keep cloudDirtyRef = true so Firestore's rollback snapshot NEVER overwrites newer local edits
-        hasPendingLocalCloudWriteRef.current = false;
-        const code =
-          typeof (err as { code?: unknown })?.code === 'string'
-            ? (err as { code: string }).code
-            : '';
-        try {
-          handleFirestoreError(
-            err,
-            mode === 'update' ? OperationType.UPDATE : OperationType.CREATE,
-            docPath,
-          );
-        } catch {
-          setCloudSyncStatus('error');
-          setCloudSyncError(
-            code
-              ? `云端保存未完成（${code}），您的修改已安全保留在本机，可稍后点「立即同步」。`
-              : '自动保存至云端失败，您的修改已安全保留在本机，可稍后点「立即同步」。',
-          );
+      };
+
+      const promise = runWrite();
+      cloudWriteInFlightRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        if (cloudWriteInFlightRef.current === promise) {
+          cloudWriteInFlightRef.current = null;
         }
-        return false;
       }
     },
     [setCloudDirty],
@@ -741,6 +883,11 @@ export default function App() {
     const unsubscribe = onSnapshot(
       userDocRef,
       (snapshot) => {
+        // Ignore transient snapshots emitted while deleteDoc + setDoc migration is running
+        if (isMigratingCloudDocRef.current) {
+          return;
+        }
+
         if (snapshot.exists()) {
           const isFirstDocSighting = !cloudDocExistsRef.current;
           cloudDocExistsRef.current = true;
@@ -765,14 +912,19 @@ export default function App() {
             'syncIntervalDays',
             'syncGeneration',
             'hasUnreadHighlights',
+            'activeClubCode',
+            'roleModelUid',
             'createdAt',
             'updatedAt',
           ]);
           const hasUnexpectedKeys = Object.keys(rawRecord).some(
             (key) => !allowedDocKeys.has(key),
           );
+          const hasValidCreatedAtTimestamp =
+            typeof (rawRecord.createdAt as { toMillis?: unknown } | null)?.toMillis ===
+            'function';
           const missingCoreMeta =
-            rawRecord.ownerId !== uid || !rawRecord.createdAt;
+            rawRecord.ownerId !== uid || !hasValidCreatedAtTimestamp;
           existingDocNeedsMigrationRef.current =
             hasUnexpectedKeys || missingCoreMeta;
 
@@ -782,10 +934,22 @@ export default function App() {
           }
 
           // If there are unsynced local edits (e.g. edited before reconnect or previous write failed),
-          // push local edits UP instead of letting older cloud data overwrite them!
+          // push local edits UP outside the snapshot tick instead of letting older cloud data overwrite them!
           if (cloudDirtyRef.current || hasPendingLocalCloudWriteRef.current) {
             if (isFirstDocSighting && !hasPendingLocalCloudWriteRef.current) {
-              void pushPayloadToFirestore(uid, latestPayloadRef.current, 'update');
+              window.setTimeout(() => {
+                if (
+                  authUserRef.current?.uid === uid &&
+                  cloudDirtyRef.current &&
+                  !isMigratingCloudDocRef.current
+                ) {
+                  void pushPayloadToFirestore(
+                    uid,
+                    latestPayloadRef.current,
+                    'update',
+                  );
+                }
+              }, 0);
             }
             return;
           }
@@ -875,6 +1039,14 @@ export default function App() {
               typeof rawData.hasUnreadHighlights === 'boolean'
                 ? rawData.hasUnreadHighlights
                 : cur.hasUnreadHighlights,
+            activeClubCode:
+              typeof rawData.activeClubCode === 'string'
+                ? normalizeClubCode(rawData.activeClubCode)
+                : cur.activeClubCode ?? '',
+            roleModelUid:
+              typeof rawData.roleModelUid === 'string'
+                ? rawData.roleModelUid.trim()
+                : cur.roleModelUid ?? '',
           });
 
           // Record synced snapshot JSON synchronously BEFORE applying React state so the sync effect knows it's clean
@@ -900,25 +1072,43 @@ export default function App() {
           setSyncIntervalDays(nextPayload.syncIntervalDays);
           setSyncGeneration(nextPayload.syncGeneration);
           setHasUnreadHighlights(nextPayload.hasUnreadHighlights);
-        } else if (!hasSeededCloudRef.current) {
+          setActiveClubCode(nextPayload.activeClubCode ?? '');
+          setRoleModelUid(nextPayload.roleModelUid ?? '');
+        } else if (!hasSeededCloudRef.current && !isMigratingCloudDocRef.current) {
           hasSeededCloudRef.current = true;
-          void pushPayloadToFirestore(
-            uid,
-            latestPayloadRef.current,
-            'create',
-          ).then((ok) => {
-            if (ok) {
-              syncCloudAvatarOnce();
+          window.setTimeout(() => {
+            if (
+              authUserRef.current?.uid === uid &&
+              !cloudDocExistsRef.current &&
+              !isMigratingCloudDocRef.current
+            ) {
+              void pushPayloadToFirestore(
+                uid,
+                latestPayloadRef.current,
+                'create',
+              ).then((ok) => {
+                if (ok) {
+                  syncCloudAvatarOnce();
+                }
+              });
             }
-          });
+          }, 0);
         }
       },
       (err) => {
+        const code =
+          typeof (err as { code?: unknown })?.code === 'string'
+            ? (err as { code: string }).code
+            : '';
         try {
           handleFirestoreError(err, OperationType.GET, docPath);
         } catch {
           setCloudSyncStatus('error');
-          setCloudSyncError('云端实时连接中断，请检查网络或重新登录。');
+          setCloudSyncError(
+            code
+              ? `云端实时连接中断（${code}/get），请检查网络或重新登录。`
+              : '云端实时连接中断，请检查网络或重新登录。',
+          );
         }
       },
     );
@@ -991,6 +1181,8 @@ export default function App() {
     syncIntervalDays,
     syncGeneration,
     hasUnreadHighlights,
+    activeClubCode,
+    roleModelUid,
   ]);
 
   // Flush any pending cloud sync immediately when iOS PWA moves to background or closes
@@ -2036,8 +2228,341 @@ export default function App() {
     sessions,
   ]);
 
+  // Load personal training photos from local IndexedDB + Firestore cloud archive
+  useEffect(() => {
+    let active = true;
+    void loadLocalPhotoMoments().then((localList) => {
+      if (active) setPersonalMoments(localList);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) return;
+    let active = true;
+    void loadPersonalCloudMoments(authUser.uid).then((cloudList) => {
+      if (!active || cloudList.length === 0) return;
+      setPersonalMoments((prev) => {
+        const byId = new Map<string, TrainingPhotoMoment>();
+        for (const item of cloudList) byId.set(item.id, item);
+        for (const item of prev) {
+          if (!byId.has(item.id)) byId.set(item.id, item);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0),
+        );
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUser]);
+
+  const weeklyPhotoCount = useMemo(() => {
+    const cutoff = Date.now() - 7 * DAY_MS;
+    return personalMoments.filter((m) => (m.createdAtMs || 0) >= cutoff).length;
+  }, [personalMoments]);
+
+  const myWeeklyEffort = useMemo(
+    () => computeWeeklyEffortSummary(checkIns, streakDays, weeklyPhotoCount),
+    [checkIns, streakDays, weeklyPhotoCount],
+  );
+
+  const todayCheckInStats = useMemo(() => {
+    const todayKey = toLocalDateKey();
+    const rec = checkIns.find((c) => c.dateKey === todayKey);
+    return {
+      minutes: rec?.minutes ?? 0,
+      swings: rec?.swings ?? 0,
+    };
+  }, [checkIns]);
+
+  const refreshClubDashboard = useCallback(
+    async (codeOverride?: string) => {
+      const code = normalizeClubCode(codeOverride ?? activeClubCode);
+      if (!authUser || code.length < 4) {
+        setActiveClub(null);
+        setClubMembers([]);
+        setClubCheers([]);
+        setClubMoments([]);
+        return;
+      }
+      setLoadingClub(true);
+      setClubError(null);
+      try {
+        const data = await loadClubDashboard(code);
+        if (!data.club) {
+          setActiveClub(null);
+          setClubMembers([]);
+          setClubCheers([]);
+          setClubMoments([]);
+          setClubError(`球队邀请码「${code}」已不存在或已被解散。`);
+        } else {
+          setActiveClub(data.club);
+          setClubMembers(data.members);
+          setClubCheers(data.cheers);
+          setClubMoments(data.moments);
+        }
+      } catch {
+        setClubError('拉取球队最新排行与相片墙失败，请点击刷新重试。');
+      } finally {
+        setLoadingClub(false);
+      }
+    },
+    [authUser, activeClubCode],
+  );
+
+  useEffect(() => {
+    if (!authUser || activeClubCode.length < 4) {
+      setActiveClub(null);
+      setClubMembers([]);
+      setClubCheers([]);
+      setClubMoments([]);
+      return;
+    }
+    void refreshClubDashboard(activeClubCode);
+  }, [authUser, activeClubCode, refreshClubDashboard]);
+
+  // Keep my public ClubMemberCard fresh when my weekly effort or profile updates (debounced, no-op guarded)
+  useEffect(() => {
+    if (!authUser || !activeClub || activeClubCode.length < 4) return;
+    const summaryFingerprint = JSON.stringify({
+      clubCode: activeClubCode,
+      name: playerProfile.name,
+      jersey: playerProfile.jerseyNumber,
+      position: playerProfile.position,
+      ageGroup: playerProfile.ageGroup,
+      ovr: playerRatings.ovr,
+      streakDays,
+      effort: myWeeklyEffort,
+      totalPhotos: personalMoments.length,
+      hasAvatar: Boolean(avatarUrl),
+    });
+    if (summaryFingerprint === lastClubCardSyncJsonRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      void syncMyClubMemberCard({
+        uid: authUser.uid,
+        clubCode: activeClubCode,
+        profile: playerProfile,
+        avatarUrl,
+        ovr: playerRatings.ovr,
+        streakDays,
+        effort: myWeeklyEffort,
+        totalPhotos: personalMoments.length,
+      })
+        .then(() => {
+          lastClubCardSyncJsonRef.current = summaryFingerprint;
+        })
+        .catch(() => {
+          // Non-blocking
+        });
+    }, 1800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    authUser,
+    activeClub,
+    activeClubCode,
+    playerProfile,
+    avatarUrl,
+    playerRatings.ovr,
+    streakDays,
+    myWeeklyEffort,
+    personalMoments.length,
+  ]);
+
+  const handleCreateClub = useCallback(
+    async (input: {
+      name: string;
+      ageGroup: string;
+      city: string;
+      desiredCode?: string;
+      weeklyGoalSwings: number;
+    }): Promise<boolean> => {
+      if (!authUser) return false;
+      setClubError(null);
+      const squad = await createClubSquad({
+        uid: authUser.uid,
+        name: input.name,
+        ageGroup: input.ageGroup,
+        city: input.city,
+        desiredCode: input.desiredCode,
+        weeklyGoalSwings: input.weeklyGoalSwings,
+        profile: playerProfile,
+        avatarUrl,
+        ovr: playerRatings.ovr,
+        streakDays,
+        effort: myWeeklyEffort,
+        totalPhotos: personalMoments.length,
+      });
+      setActiveClubCode(squad.clubCode);
+      setActiveClub(squad);
+      await refreshClubDashboard(squad.clubCode);
+      return true;
+    },
+    [
+      authUser,
+      playerProfile,
+      avatarUrl,
+      playerRatings.ovr,
+      streakDays,
+      myWeeklyEffort,
+      personalMoments.length,
+      refreshClubDashboard,
+    ],
+  );
+
+  const handleJoinClub = useCallback(
+    async (rawCode: string): Promise<boolean> => {
+      if (!authUser) return false;
+      setClubError(null);
+      const squad = await joinClubSquad({
+        uid: authUser.uid,
+        rawCode,
+        profile: playerProfile,
+        avatarUrl,
+        ovr: playerRatings.ovr,
+        streakDays,
+        effort: myWeeklyEffort,
+        totalPhotos: personalMoments.length,
+      });
+      setActiveClubCode(squad.clubCode);
+      setActiveClub(squad);
+      await refreshClubDashboard(squad.clubCode);
+      return true;
+    },
+    [
+      authUser,
+      playerProfile,
+      avatarUrl,
+      playerRatings.ovr,
+      streakDays,
+      myWeeklyEffort,
+      personalMoments.length,
+      refreshClubDashboard,
+    ],
+  );
+
+  const handleLeaveClub = useCallback(async () => {
+    if (!authUser || !activeClubCode) return;
+    try {
+      await leaveClubSquad(authUser.uid, activeClubCode);
+    } catch {
+      // Proceed to clear local membership cleanly
+    }
+    setActiveClubCode('');
+    setRoleModelUid('');
+    setActiveClub(null);
+    setClubMembers([]);
+    setClubCheers([]);
+    setClubMoments([]);
+  }, [authUser, activeClubCode]);
+
+  const handleSendClubCheer = useCallback(
+    async (target: ClubMemberCard, kind: ClubCheerKind): Promise<boolean> => {
+      if (!authUser || !activeClubCode || target.uid === authUser.uid) {
+        return false;
+      }
+      try {
+        const cheer = await sendTeammateCheer({
+          clubCode: activeClubCode,
+          fromUid: authUser.uid,
+          fromName: playerProfile.name,
+          toUid: target.uid,
+          toName: target.name,
+          kind,
+        });
+        setClubCheers((prev) => [cheer, ...prev.filter((c) => c.id !== cheer.id)]);
+        return true;
+      } catch {
+        setClubError('加油发送未完成，请稍后重试。');
+        return false;
+      }
+    },
+    [authUser, activeClubCode, playerProfile.name],
+  );
+
+  const handleToggleCaptain = useCallback(
+    async (member: ClubMemberCard) => {
+      if (!activeClubCode) return;
+      const nextRole = member.role === 'captain' ? 'member' : 'captain';
+      try {
+        await setTeammateCaptainRole(activeClubCode, member.uid, nextRole);
+        await refreshClubDashboard(activeClubCode);
+      } catch {
+        setClubError('调整队长权限失败，请确认你是球队创建者。');
+      }
+    },
+    [activeClubCode, refreshClubDashboard],
+  );
+
+  const handleUploadTrainingPhoto = useCallback(
+    async (input: {
+      photoUrl: string;
+      tag: TrainingPhotoTag;
+      caption: string;
+      shareToClub: boolean;
+      minutes: number;
+      swings: number;
+    }): Promise<boolean> => {
+      const moment = await uploadTrainingPhotoMoment({
+        uid: authUser?.uid ?? null,
+        clubCode: activeClubCode,
+        shareToClub: input.shareToClub,
+        profile: playerProfile,
+        tag: input.tag,
+        caption: input.caption,
+        photoUrl: input.photoUrl,
+        minutes: input.minutes,
+        swings: input.swings,
+      });
+      setPersonalMoments((prev) => [moment, ...prev.filter((m) => m.id !== moment.id)]);
+      if (input.shareToClub && activeClubCode.length >= 4) {
+        setClubMoments((prev) => [moment, ...prev.filter((m) => m.id !== moment.id)]);
+      }
+      return true;
+    },
+    [authUser, activeClubCode, playerProfile],
+  );
+
+  const handleDeleteTrainingPhoto = useCallback(
+    async (moment: TrainingPhotoMoment) => {
+      await deleteTrainingPhotoMoment({
+        uid: authUser?.uid ?? null,
+        moment,
+      });
+      setPersonalMoments((prev) => prev.filter((m) => m.id !== moment.id));
+      setClubMoments((prev) => prev.filter((m) => m.id !== moment.id));
+    },
+    [authUser],
+  );
+
+  const activeRoleModelMember = useMemo(() => {
+    if (!activeClub || clubMembers.length === 0) return null;
+    if (roleModelUid) {
+      const exact = clubMembers.find(
+        (m) => m.uid === roleModelUid && m.uid !== authUser?.uid,
+      );
+      if (exact) return exact;
+    }
+    return null;
+  }, [activeClub, clubMembers, roleModelUid, authUser]);
+
   const overlays = (
     <>
+      <PhotoUploadSheet
+        open={photoUploadOpen}
+        onClose={() => setPhotoUploadOpen(false)}
+        clubName={activeClub?.name ?? null}
+        hasActiveClub={Boolean(activeClub)}
+        isSignedIn={Boolean(authUser)}
+        todayMinutes={todayCheckInStats.minutes}
+        todaySwings={todayCheckInStats.swings}
+        onSubmitPhoto={handleUploadTrainingPhoto}
+      />
       <PlayerProfileSheet
         open={profileSheetOpen}
         onClose={() => setProfileSheetOpen(false)}
@@ -2295,6 +2820,48 @@ export default function App() {
               showDailyICloudReminder={showDailyICloudReminder}
               onQuickICloudBackup={handleBackupToICloud}
               onDismissICloudReminder={handleDismissICloudReminder}
+              activeClubName={activeClub?.name ?? null}
+              clubMemberCount={clubMembers.length}
+              roleModelMember={activeRoleModelMember}
+              myWeeklyXp={myWeeklyEffort.weeklyXp}
+              photoCount={personalMoments.length}
+              onOpenClub={() => navigate('club')}
+              onOpenPhotoUpload={() => setPhotoUploadOpen(true)}
+              onCheerRoleModel={(member) => {
+                void handleSendClubCheer(member, 'highfive');
+              }}
+            />
+          ) : null}
+
+          {currentView === 'club' ? (
+            <TeamClubView
+              isSignedIn={Boolean(authUser)}
+              currentUid={authUser?.uid ?? null}
+              playerProfile={playerProfile}
+              avatarUrl={avatarUrl}
+              playerOvr={playerRatings.ovr}
+              streakDays={streakDays}
+              myEffort={myWeeklyEffort}
+              activeClub={activeClub}
+              members={clubMembers}
+              cheers={clubCheers}
+              clubMoments={clubMoments}
+              personalMoments={personalMoments}
+              roleModelUid={roleModelUid || null}
+              loadingClub={loadingClub}
+              clubError={clubError}
+              onSignInGoogle={() => {
+                void handleSignInGoogle();
+              }}
+              onCreateClub={handleCreateClub}
+              onJoinClub={handleJoinClub}
+              onLeaveClub={handleLeaveClub}
+              onRefreshClub={() => refreshClubDashboard()}
+              onSelectRoleModel={(uid) => setRoleModelUid(uid ?? '')}
+              onSendCheer={handleSendClubCheer}
+              onToggleCaptain={handleToggleCaptain}
+              onOpenPhotoUpload={() => setPhotoUploadOpen(true)}
+              onDeleteMoment={handleDeleteTrainingPhoto}
             />
           ) : null}
 

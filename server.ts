@@ -1425,6 +1425,102 @@ async function startServer() {
         // Non-blocking: card still renders without video
       }
 
+      // Resolve a verified real player portrait photo:
+      // During MLB offseason/CBA photo blackouts, img.mlbstatic.com serves a generic 37KB home-plate PNG
+      // for active MLBPA players while keeping JPEG headshots for retired players.
+      // Strategy: 1) ESPN official MLB cutout PNG (real portraits for active players),
+      //           2) img.mlbstatic.com verified non-placeholder photo (works great for retired players),
+      //           3) Wikipedia REST summary portrait thumbnail.
+      const resolveVerifiedHeadshot = async (): Promise<string> => {
+        const targetName = (person.fullName || rawNameEn).trim();
+        const normalizeName = (s: string) =>
+          s
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9 ]/g, '')
+            .trim();
+        const targetNorm = normalizeName(targetName);
+
+        // 1. ESPN Official MLB Cutout Headshot (hardcoded trusted ESPN hosts)
+        try {
+          const espnSearchUrl = `https://site.web.api.espn.com/apis/common/v3/search?query=${encodeURIComponent(targetName)}&limit=5&type=player&sport=baseball&league=mlb`;
+          const espnRes = await fetch(espnSearchUrl, {
+            signal: AbortSignal.timeout(5000),
+          });
+          if (espnRes.ok) {
+            const espnJson = (await espnRes.json()) as {
+              items?: Array<{ id?: string; displayName?: string }>;
+            };
+            const items = Array.isArray(espnJson.items) ? espnJson.items : [];
+            const matched =
+              items.find((i) => normalizeName(i.displayName ?? '') === targetNorm) ??
+              items.find((i) => {
+                const dn = normalizeName(i.displayName ?? '');
+                return dn && (dn.includes(targetNorm) || targetNorm.includes(dn));
+              });
+            const espnId = matched?.id?.trim() ?? '';
+            if (/^\d{1,10}$/.test(espnId)) {
+              const espnHeadshot = `https://a.espncdn.com/i/headshots/mlb/players/full/${espnId}.png`;
+              const headRes = await fetch(espnHeadshot, {
+                method: 'HEAD',
+                signal: AbortSignal.timeout(4000),
+              });
+              const len = Number(headRes.headers.get('content-length') ?? 0);
+              if (headRes.ok && len > 5000) {
+                return espnHeadshot;
+              }
+            }
+          }
+        } catch {
+          // Fall through to MLB CDN / Wikipedia
+        }
+
+        // 2. MLB Static Headshot (only accept if it is NOT the generic 37312-byte PNG placeholder)
+        const mlbHeadshot = `https://img.mlbstatic.com/mlb-photos/image/upload/w_426,q_auto:best/v1/people/${person.id}/headshot/67/current`;
+        try {
+          const mlbHead = await fetch(mlbHeadshot, {
+            method: 'HEAD',
+            signal: AbortSignal.timeout(4000),
+          });
+          const ct = (mlbHead.headers.get('content-type') ?? '').toLowerCase();
+          const len = Number(mlbHead.headers.get('content-length') ?? 0);
+          const isGenericPlaceholder = ct.includes('image/png') && len === 37312;
+          if (mlbHead.ok && len > 5000 && !isGenericPlaceholder) {
+            return mlbHeadshot;
+          }
+        } catch {
+          // Fall through to Wikipedia
+        }
+
+        // 3. Wikipedia REST API Portrait Thumbnail (hardcoded en.wikipedia.org host)
+        try {
+          const wikiSlug = encodeURIComponent(targetName.replace(/\s+/g, '_'));
+          const wikiRes = await fetch(
+            `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiSlug}`,
+            {
+              headers: { 'User-Agent': 'DiamondBaseballClub/1.0' },
+              signal: AbortSignal.timeout(4000),
+            },
+          );
+          if (wikiRes.ok) {
+            const wikiJson = (await wikiRes.json()) as {
+              thumbnail?: { source?: string };
+            };
+            const thumb = wikiJson.thumbnail?.source ?? '';
+            if (/^https:\/\/(upload|thumb)\.wikimedia\.org\//i.test(thumb)) {
+              return thumb;
+            }
+          }
+        } catch {
+          // Fall back cleanly to empty string so card shows jersey badge
+        }
+
+        return '';
+      };
+
+      const headshotUrl = await resolveVerifiedHeadshot();
+
       const heightCm = feetInchesToCm(person.height);
       const weightKg =
         typeof person.weight === 'number' && Number.isFinite(person.weight)
@@ -1434,7 +1530,7 @@ async function startServer() {
       const cardPayload = {
         mlbId: person.id,
         fullName: person.fullName ?? rawNameEn,
-        headshotUrl: `https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:67:current.png/w_426,q_auto:best/v1/people/${person.id}/headshot/67/current`,
+        headshotUrl,
         active: Boolean(person.active),
         primaryNumber: person.primaryNumber ?? '',
         clubNameEn: person.currentTeam?.name ?? '',

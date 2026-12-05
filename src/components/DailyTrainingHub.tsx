@@ -1,25 +1,31 @@
 import { useState } from 'react';
 import {
   BookOpen,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
+  Crown,
   Dumbbell,
   FileText,
   Footprints,
+  Hand,
   Newspaper,
   Play,
   Share,
   ShieldCheck,
   SlidersHorizontal,
+  Star,
   Target,
   TrendingUp,
+  Users,
   Video,
   X,
   Zap,
 } from 'lucide-react';
 import type {
   AppView,
+  ClubMemberCard,
   DailyDrill,
   DailyDrillCategory,
   FormFinding,
@@ -55,6 +61,14 @@ interface DailyTrainingHubProps {
   showDailyICloudReminder?: boolean;
   onQuickICloudBackup?: () => Promise<{ ok: boolean; message: string }>;
   onDismissICloudReminder?: () => void;
+  activeClubName?: string | null;
+  clubMemberCount?: number;
+  roleModelMember?: ClubMemberCard | null;
+  myWeeklyXp?: number;
+  photoCount?: number;
+  onOpenClub?: () => void;
+  onOpenPhotoUpload?: () => void;
+  onCheerRoleModel?: (member: ClubMemberCard) => void;
 }
 
 function DrillIcon({ icon, done }: { icon: DailyDrill['icon']; done: boolean }) {
@@ -115,9 +129,18 @@ export function DailyTrainingHub({
   showDailyICloudReminder = false,
   onQuickICloudBackup,
   onDismissICloudReminder,
+  activeClubName = null,
+  clubMemberCount = 0,
+  roleModelMember = null,
+  myWeeklyXp = 0,
+  photoCount = 0,
+  onOpenClub,
+  onOpenPhotoUpload,
+  onCheerRoleModel,
 }: DailyTrainingHubProps) {
   const [openDropdown, setOpenDropdown] = useState<DailyDrillCategory | null>(null);
   const [iCloudQuickBusy, setICloudQuickBusy] = useState(false);
+  const [roleModelCheered, setRoleModelCheered] = useState(false);
 
   const pitchStatus = computePitchSmartStatus(
     pitchLogs,
@@ -212,6 +235,142 @@ export function DailyTrainingHub({
             </footer>
           </div>
         </article>
+      </section>
+
+      {/* Local Role Model Motivation Card + One-Tap Training Photo Shortcut */}
+      <section aria-label="身边榜样与训练纪念照">
+        {roleModelMember ? (
+          <article className="rounded-2xl bg-[#FEFBF2] border border-[#F0D594] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ResilientImage
+                  src={roleModelMember.avatarUrl || ASSETS.avatarLeo}
+                  fallbackSrc={ASSETS.avatarLeo}
+                  alt={roleModelMember.name}
+                  fallbackTitle={roleModelMember.name}
+                  className="w-10 h-10 rounded-full object-cover border border-[#D97706]/40 shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1 text-[11px] font-bold text-[#92400E]">
+                    {roleModelMember.role === 'captain' ? (
+                      <Crown className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
+                    ) : (
+                      <Star className="w-3.5 h-3.5 fill-[#D97706] text-[#D97706]" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      我的身边榜样 · {roleModelMember.name} #{roleModelMember.jerseyNumber}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#475569] mt-0.5 truncate">
+                    {myWeeklyXp >= roleModelMember.weeklyXp
+                      ? `你本周 ${myWeeklyXp} 分已追平/超越榜样，继续领跑！`
+                      : `榜样本周 ${roleModelMember.weeklyXp} 分（连续 ${roleModelMember.streakDays} 天），差 ${roleModelMember.weeklyXp - myWeeklyXp} 分追平`}
+                  </p>
+                </div>
+              </div>
+
+              {onCheerRoleModel ? (
+                <button
+                  type="button"
+                  disabled={roleModelCheered}
+                  onClick={() => {
+                    setRoleModelCheered(true);
+                    onCheerRoleModel(roleModelMember);
+                  }}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-bold inline-flex items-center gap-1 shrink-0 active:scale-95 ${
+                    roleModelCheered
+                      ? 'bg-[#EDF8F1] text-[#115E30]'
+                      : 'bg-[#1C2D4A] text-white'
+                  }`}
+                >
+                  <Hand className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{roleModelCheered ? '已击掌' : '击掌'}</span>
+                </button>
+              ) : null}
+            </div>
+
+            <div className="w-full h-1.5 rounded-full bg-[#EFE2BE] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#D97706] transition-all duration-300"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    Math.round(
+                      (myWeeklyXp / Math.max(1, roleModelMember.weeklyXp)) * 100,
+                    ),
+                  )}%`,
+                }}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              {onOpenPhotoUpload ? (
+                <button
+                  type="button"
+                  onClick={onOpenPhotoUpload}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#E5D5AA] text-xs font-bold text-[#1C2D4A] inline-flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#12803E]" aria-hidden="true" />
+                  <span>拍训练照 ({photoCount})</span>
+                </button>
+              ) : null}
+              {onOpenClub ? (
+                <button
+                  type="button"
+                  onClick={onOpenClub}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white border border-[#E5D5AA] text-xs font-bold text-[#1C2D4A] inline-flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                >
+                  <Users className="w-3.5 h-3.5 text-[#D97706]" aria-hidden="true" />
+                  <span>看球队努力榜</span>
+                </button>
+              ) : null}
+            </div>
+          </article>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5">
+            {onOpenPhotoUpload ? (
+              <button
+                type="button"
+                onClick={onOpenPhotoUpload}
+                className="min-h-[58px] px-3.5 py-2.5 rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-2.5 text-left active:scale-[0.98] transition-transform"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#EDF8F1] text-[#12803E] flex items-center justify-center shrink-0">
+                  <Camera className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-light-on-surface truncate">
+                    拍今日训练照
+                  </div>
+                  <div className="text-[11px] text-light-on-surface-variant truncate">
+                    {photoCount > 0 ? `已存 ${photoCount} 张成长照` : '纪念变化与进步'}
+                  </div>
+                </div>
+              </button>
+            ) : null}
+
+            {onOpenClub ? (
+              <button
+                type="button"
+                onClick={onOpenClub}
+                className="min-h-[58px] px-3.5 py-2.5 rounded-2xl bg-light-surface-container-lowest border border-light-outline-variant flex items-center gap-2.5 text-left active:scale-[0.98] transition-transform"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#EEF3F9] text-[#1C2D4A] flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-light-on-surface truncate">
+                    {activeClubName ? activeClubName : '组建/加入球队'}
+                  </div>
+                  <div className="text-[11px] text-light-on-surface-variant truncate">
+                    {activeClubName
+                      ? `${clubMemberCount} 位队友 · 选榜样`
+                      : '队友打卡榜与相片墙'}
+                  </div>
+                </div>
+              </button>
+            ) : null}
+          </div>
+        )}
       </section>
 
       {/* Daily iCloud Backup Gentle Reminder (only when today has new activity and OneDrive isn't connected) */}

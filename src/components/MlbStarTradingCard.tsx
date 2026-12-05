@@ -133,14 +133,14 @@ export function MlbStarTradingCard({
         {/* 1. Trading Card Header: Official MLB Headshot + Identity + Follow */}
         <div className="flex items-start gap-3">
           <div className="relative shrink-0">
-            <div className="w-[74px] h-[88px] rounded-2xl overflow-hidden bg-white/10 border border-[#F5B942]/55 flex items-center justify-center">
+            <div className="w-[74px] h-[88px] rounded-2xl overflow-hidden bg-gradient-to-b from-[#253B5E] via-[#172742] to-[#0D1729] border border-[#F5B942]/55 flex items-center justify-center">
               {liveCard?.headshotUrl && !photoError ? (
                 <img
                   src={liveCard.headshotUrl}
                   alt={`${star.nameCn} (${star.nameEn}) MLB 官方球星照`}
                   referrerPolicy="no-referrer"
                   onError={() => setPhotoError(true)}
-                  className="w-full h-full object-cover object-top bg-[#17253D]"
+                  className="w-full h-full object-cover object-top"
                 />
               ) : (
                 <div className="flex flex-col items-center justify-center text-white/85">

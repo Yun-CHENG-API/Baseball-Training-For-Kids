@@ -383,6 +383,8 @@ export interface SyncableTrainingPayload {
   syncIntervalDays: SyncIntervalDays;
   syncGeneration: number;
   hasUnreadHighlights: boolean;
+  activeClubCode?: string;
+  roleModelUid?: string;
 }
 
 function filterPlainMaps<T>(arr: unknown, maxLen: number, fromEnd = false): T[] {
@@ -403,6 +405,19 @@ export function sanitizeTrainingPayloadForCloud(
     payload.syncIntervalDays === 14
       ? payload.syncIntervalDays
       : 7;
+
+  const cleanClubCode =
+    typeof payload.activeClubCode === 'string'
+      ? payload.activeClubCode
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 12)
+      : '';
+  const cleanRoleModelUid =
+    typeof payload.roleModelUid === 'string'
+      ? payload.roleModelUid.trim().slice(0, 128)
+      : '';
 
   return stripUndefinedDeep({
     playerProfile: sanitizePlayerProfile(payload.playerProfile),
@@ -429,5 +444,7 @@ export function sanitizeTrainingPayloadForCloud(
     syncIntervalDays: validInterval,
     syncGeneration: Math.round(clamp(Number(payload.syncGeneration) || 0, 0, 100000)),
     hasUnreadHighlights: Boolean(payload.hasUnreadHighlights),
+    activeClubCode: cleanClubCode,
+    roleModelUid: cleanRoleModelUid,
   });
 }

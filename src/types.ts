@@ -1,6 +1,7 @@
 export type AppView =
   | 'hub'
   | 'form-lab'
+  | 'club'
   | 'rules'
   | 'players'
   | 'batting-planner'
@@ -366,4 +367,71 @@ export interface OneDriveSyncState {
   lastBackupSize: number | null;
   error: string | null;
 }
+
+export type ClubCheerKind = 'highfive' | 'rolemodel' | 'armcare';
+
+export type TrainingPhotoTag = 'batting' | 'pitching' | 'fielding' | 'physical' | 'game';
+
+export interface ClubSquad {
+  clubCode: string;
+  name: string;
+  ageGroup: string;
+  city: string;
+  founderUid: string;
+  captainUid: string;
+  weeklyGoalSwings: number;
+  weeklyGoalCheckIns: number;
+  createdAtMs?: number;
+}
+
+export interface ClubMemberCard {
+  uid: string;
+  clubCode: string;
+  name: string;
+  jerseyNumber: number;
+  position: string;
+  ageGroup: string;
+  role: 'captain' | 'member';
+  avatarUrl: string;
+  ovr: number;
+  streakDays: number;
+  weeklyXp: number;
+  weeklyMinutes: number;
+  weeklySwings: number;
+  weeklyCheckIns: number;
+  totalPhotos: number;
+  lastTrainedDate: string;
+  joinedAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface ClubCheer {
+  id: string;
+  clubCode: string;
+  fromUid: string;
+  fromName: string;
+  toUid: string;
+  toName: string;
+  kind: ClubCheerKind;
+  dateKey: string;
+  createdAtMs: number;
+}
+
+export interface TrainingPhotoMoment {
+  id: string;
+  ownerId: string;
+  clubCode: string;
+  authorName: string;
+  authorJersey: number;
+  authorPosition: string;
+  ageGroup: string;
+  dateKey: string;
+  tag: TrainingPhotoTag;
+  caption: string;
+  photoUrl: string;
+  minutes: number;
+  swings: number;
+  createdAtMs: number;
+}
+
 

@@ -6,6 +6,7 @@ import {
   Flame,
   Footprints,
   Star,
+  Users,
   Video,
   Wifi,
   WifiOff,
@@ -36,6 +37,7 @@ interface AppShellProps {
 const VIEW_TITLES: Record<AppView, string> = {
   hub: '你好，Leo',
   'form-lab': '动作分析室',
+  club: '球队与伙伴',
   rules: '棒球规则课堂',
   players: '球星动作拆解',
   'batting-planner': '打击练习计划器',
@@ -45,6 +47,7 @@ const VIEW_TITLES: Record<AppView, string> = {
 const NAV_ITEMS: { id: AppView; label: string; icon: typeof Footprints }[] = [
   { id: 'hub', label: '训练', icon: Footprints },
   { id: 'form-lab', label: '动作室', icon: Video },
+  { id: 'club', label: '球队', icon: Users },
   { id: 'rules', label: '规则', icon: BookOpen },
   { id: 'players', label: '球星', icon: Star },
 ];
@@ -254,7 +257,7 @@ export function AppShell({
             aria-label="主导航"
             className="z-20 bg-light-surface-container-lowest/90 backdrop-blur-xl border-t border-light-outline-variant/75 px-3 pt-1.5 pb-1.5 sm:pb-2 safe-pb shrink-0"
           >
-            <ul className="grid grid-cols-4 items-center">
+            <ul className="grid grid-cols-5 items-center">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = currentView === item.id;

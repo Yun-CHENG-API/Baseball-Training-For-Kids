@@ -2,7 +2,7 @@
   "entities": {
     "UserTrainingProfile": {
       "title": "UserTrainingProfile",
-      "description": "Per-user U10-to-U12 youth baseball training archive, PES-style player attribute card, Pitch Smart logs, AI form diagnostics, growth snapshots, followed MLB stars, and YouTube synced favorites.",
+      "description": "Per-user U10-to-U12 youth baseball training archive, PES-style player attribute card, Pitch Smart logs, AI form diagnostics, growth snapshots, followed MLB stars, club membership pointer, and YouTube synced favorites.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -76,6 +76,16 @@
           "type": "boolean",
           "description": "Whether new pro highlight updates are unread."
         },
+        "activeClubCode": {
+          "type": "string",
+          "description": "Optional invite code of the youth baseball club squad this athlete joined.",
+          "maxLength": 12
+        },
+        "roleModelUid": {
+          "type": "string",
+          "description": "Optional UID of the club captain or teammate pinned as the athlete's local role model.",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -113,41 +123,340 @@
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the owning athlete/parent account.",
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "avatarUrl": {
           "type": "string",
-          "description": "Compressed 256x256 JPEG/PNG/WebP data URL or empty string when reset.",
           "maxLength": 150000,
           "pattern": "^(|data:image/(jpeg|png|webp);base64,.*)$"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the latest avatar update."
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "avatarUrl", "updatedAt"]
+    },
+    "ClubSquad": {
+      "title": "ClubSquad",
+      "description": "Invite-code-gated youth baseball club squad for Duolingo-style teammate training motivation and shared training memories. Contains no personal PII.",
+      "type": "object",
+      "properties": {
+        "clubCode": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]{4,12}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "ageGroup": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "founderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "captainUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "weeklyGoalSwings": {
+          "type": "number"
+        },
+        "weeklyGoalCheckIns": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": [
-        "ownerId",
-        "avatarUrl",
+        "clubCode",
+        "name",
+        "ageGroup",
+        "city",
+        "founderUid",
+        "captainUid",
+        "weeklyGoalSwings",
+        "weeklyGoalCheckIns",
+        "createdAt",
         "updatedAt"
+      ]
+    },
+    "ClubMemberCard": {
+      "title": "ClubMemberCard",
+      "description": "Public-safe club teammate summary card with weekly Duolingo-style effort XP, streak, and swings (no email or private data).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubCode": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]{4,12}$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "jerseyNumber": {
+          "type": "number"
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ageGroup": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "role": {
+          "type": "string",
+          "enum": ["captain", "member"]
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "ovr": {
+          "type": "number"
+        },
+        "streakDays": {
+          "type": "number"
+        },
+        "weeklyXp": {
+          "type": "number"
+        },
+        "weeklyMinutes": {
+          "type": "number"
+        },
+        "weeklySwings": {
+          "type": "number"
+        },
+        "weeklyCheckIns": {
+          "type": "number"
+        },
+        "totalPhotos": {
+          "type": "number"
+        },
+        "lastTrainedDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "clubCode",
+        "name",
+        "jerseyNumber",
+        "position",
+        "ageGroup",
+        "role",
+        "avatarUrl",
+        "ovr",
+        "streakDays",
+        "weeklyXp",
+        "weeklyMinutes",
+        "weeklySwings",
+        "weeklyCheckIns",
+        "totalPhotos",
+        "lastTrainedDate",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "ClubCheer": {
+      "title": "ClubCheer",
+      "description": "Positive-only preset teammate cheer (high-five, role-model vote, or arm-care salute) powering club popularity with zero free-text chat.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubCode": {
+          "type": "string",
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]{4,12}$"
+        },
+        "fromUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fromName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "toUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["highfive", "rolemodel", "armcare"]
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "clubCode",
+        "fromUid",
+        "fromName",
+        "toUid",
+        "toName",
+        "kind",
+        "dateKey",
+        "createdAt"
+      ]
+    },
+    "TrainingPhotoMoment": {
+      "title": "TrainingPhotoMoment",
+      "description": "Compressed training session photo memory with category tag, short caption, and training metrics for personal growth comparison and team photo wall.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clubCode": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "authorJersey": {
+          "type": "number"
+        },
+        "authorPosition": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "ageGroup": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "tag": {
+          "type": "string",
+          "enum": ["batting", "pitching", "fielding", "physical", "game"]
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 350000,
+          "pattern": "^data:image/(jpeg|png|webp);base64,.*$"
+        },
+        "minutes": {
+          "type": "number"
+        },
+        "swings": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "clubCode",
+        "authorName",
+        "authorJersey",
+        "authorPosition",
+        "ageGroup",
+        "dateKey",
+        "tag",
+        "caption",
+        "photoUrl",
+        "minutes",
+        "swings",
+        "createdAt"
       ]
     }
   },
   "firestore": {
     "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/UserTrainingProfile"
-      },
+      "schema": { "$ref": "#/entities/UserTrainingProfile" },
       "description": "Private owner-only multi-device sync document storing the user's U10-U12 athlete profile, PES attributes, snapshots, MLB stars, and training history."
     },
     "/users/{userId}/assets/{assetId}": {
-      "schema": {
-        "$ref": "#/entities/UserAvatarAsset"
-      },
-      "description": "Private owner-only subcollection storing compact custom avatar asset (assetId = 'avatar') isolated from frequent training document writes."
+      "schema": { "$ref": "#/entities/UserAvatarAsset" },
+      "description": "Private owner-only subcollection storing compact custom avatar asset (assetId = 'avatar')."
+    },
+    "/users/{userId}/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/TrainingPhotoMoment" },
+      "description": "Private owner-only personal training photo memories for multi-year growth timeline and before/after comparison."
+    },
+    "/clubs/{clubCode}": {
+      "schema": { "$ref": "#/entities/ClubSquad" },
+      "description": "Invite-code-gated youth baseball club squad metadata and weekly Duolingo-style team training goals."
+    },
+    "/clubs/{clubCode}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ClubMemberCard" },
+      "description": "Club teammate effort summary cards visible strictly to fellow verified members of the same club."
+    },
+    "/clubs/{clubCode}/cheers/{cheerId}": {
+      "schema": { "$ref": "#/entities/ClubCheer" },
+      "description": "Positive-only preset cheers between fellow club teammates powering popularity and motivation."
+    },
+    "/clubs/{clubCode}/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/TrainingPhotoMoment" },
+      "description": "Shared club training photo memory wall visible strictly to fellow members of the same club."
     }
   }
 }

@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidClubCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -34,6 +38,19 @@ service cloud.firestore {
     function isParentUserOwner(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         && get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isClubMember(clubCode) {
+      return isVerifiedUser()
+        && isValidClubCode(clubCode)
+        && exists(/databases/$(database)/documents/clubs/$(clubCode)/members/$(request.auth.uid));
+    }
+
+    function isClubFounder(clubCode) {
+      return isVerifiedUser()
+        && isValidClubCode(clubCode)
+        && exists(/databases/$(database)/documents/clubs/$(clubCode))
+        && get(/databases/$(database)/documents/clubs/$(clubCode)).data.founderUid == request.auth.uid;
     }
 
     function isValidPlayerProfile(profile) {
@@ -130,6 +147,8 @@ service cloud.firestore {
           'syncIntervalDays',
           'syncGeneration',
           'hasUnreadHighlights',
+          'activeClubCode',
+          'roleModelUid',
           'createdAt',
           'updatedAt'
         ])
@@ -152,6 +171,8 @@ service cloud.firestore {
         && data.syncIntervalDays in [0, 7, 14]
         && data.syncGeneration is number && data.syncGeneration >= 0 && data.syncGeneration <= 100000
         && data.hasUnreadHighlights is bool
+        && (!('activeClubCode' in data) || (data.activeClubCode is string && data.activeClubCode.size() <= 12))
+        && (!('roleModelUid' in data) || (data.roleModelUid is string && data.roleModelUid.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -166,6 +187,202 @@ service cloud.firestore {
         && data.avatarUrl.size() <= 150000
         && (data.avatarUrl == '' || data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
         && data.updatedAt is timestamp;
+    }
+
+    function isValidTrainingMoment(data, momentId, expectedClubCode) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'clubCode',
+          'authorName',
+          'authorJersey',
+          'authorPosition',
+          'ageGroup',
+          'dateKey',
+          'tag',
+          'caption',
+          'photoUrl',
+          'minutes',
+          'swings',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'clubCode',
+          'authorName',
+          'authorJersey',
+          'authorPosition',
+          'ageGroup',
+          'dateKey',
+          'tag',
+          'caption',
+          'photoUrl',
+          'minutes',
+          'swings',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == momentId
+        && data.id.size() <= 64
+        && isValidId(data.ownerId)
+        && data.clubCode is string
+        && data.clubCode.size() <= 12
+        && data.clubCode == expectedClubCode
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 40
+        && data.authorJersey is number && data.authorJersey >= 0 && data.authorJersey <= 99
+        && data.authorPosition is string && data.authorPosition.size() >= 1 && data.authorPosition.size() <= 32
+        && data.ageGroup is string && data.ageGroup.size() >= 1 && data.ageGroup.size() <= 16
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 16
+        && data.tag in ['batting', 'pitching', 'fielding', 'physical', 'game']
+        && data.caption is string && data.caption.size() <= 140
+        && data.photoUrl is string
+        && data.photoUrl.size() >= 30
+        && data.photoUrl.size() <= 350000
+        && data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,.*$')
+        && data.minutes is number && data.minutes >= 0 && data.minutes <= 600
+        && data.swings is number && data.swings >= 0 && data.swings <= 2000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidClubSquad(data, clubCode) {
+      return data.keys().hasAll([
+          'clubCode',
+          'name',
+          'ageGroup',
+          'city',
+          'founderUid',
+          'captainUid',
+          'weeklyGoalSwings',
+          'weeklyGoalCheckIns',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'clubCode',
+          'name',
+          'ageGroup',
+          'city',
+          'founderUid',
+          'captainUid',
+          'weeklyGoalSwings',
+          'weeklyGoalCheckIns',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidClubCode(data.clubCode)
+        && data.clubCode == clubCode
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.ageGroup is string && data.ageGroup.size() >= 1 && data.ageGroup.size() <= 16
+        && data.city is string && data.city.size() <= 40
+        && isValidId(data.founderUid)
+        && isValidId(data.captainUid)
+        && data.weeklyGoalSwings is number && data.weeklyGoalSwings >= 50 && data.weeklyGoalSwings <= 50000
+        && data.weeklyGoalCheckIns is number && data.weeklyGoalCheckIns >= 1 && data.weeklyGoalCheckIns <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClubMember(data, clubCode, memberUid) {
+      return data.keys().hasAll([
+          'uid',
+          'clubCode',
+          'name',
+          'jerseyNumber',
+          'position',
+          'ageGroup',
+          'role',
+          'avatarUrl',
+          'ovr',
+          'streakDays',
+          'weeklyXp',
+          'weeklyMinutes',
+          'weeklySwings',
+          'weeklyCheckIns',
+          'totalPhotos',
+          'lastTrainedDate',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'clubCode',
+          'name',
+          'jerseyNumber',
+          'position',
+          'ageGroup',
+          'role',
+          'avatarUrl',
+          'ovr',
+          'streakDays',
+          'weeklyXp',
+          'weeklyMinutes',
+          'weeklySwings',
+          'weeklyCheckIns',
+          'totalPhotos',
+          'lastTrainedDate',
+          'joinedAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == memberUid
+        && isValidClubCode(data.clubCode)
+        && data.clubCode == clubCode
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+        && data.jerseyNumber is number && data.jerseyNumber >= 0 && data.jerseyNumber <= 99
+        && data.position is string && data.position.size() >= 1 && data.position.size() <= 32
+        && data.ageGroup is string && data.ageGroup.size() >= 1 && data.ageGroup.size() <= 16
+        && data.role in ['captain', 'member']
+        && data.avatarUrl is string
+        && data.avatarUrl.size() <= 150000
+        && (data.avatarUrl == '' || data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
+        && data.ovr is number && data.ovr >= 40 && data.ovr <= 99
+        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 3650
+        && data.weeklyXp is number && data.weeklyXp >= 0 && data.weeklyXp <= 100000
+        && data.weeklyMinutes is number && data.weeklyMinutes >= 0 && data.weeklyMinutes <= 10000
+        && data.weeklySwings is number && data.weeklySwings >= 0 && data.weeklySwings <= 50000
+        && data.weeklyCheckIns is number && data.weeklyCheckIns >= 0 && data.weeklyCheckIns <= 14
+        && data.totalPhotos is number && data.totalPhotos >= 0 && data.totalPhotos <= 1000
+        && data.lastTrainedDate is string && data.lastTrainedDate.size() <= 16
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClubCheer(data, clubCode, cheerId) {
+      return data.keys().hasAll([
+          'id',
+          'clubCode',
+          'fromUid',
+          'fromName',
+          'toUid',
+          'toName',
+          'kind',
+          'dateKey',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'clubCode',
+          'fromUid',
+          'fromName',
+          'toUid',
+          'toName',
+          'kind',
+          'dateKey',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == cheerId
+        && isValidClubCode(data.clubCode)
+        && data.clubCode == clubCode
+        && isValidId(data.fromUid)
+        && data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 40
+        && isValidId(data.toUid)
+        && data.toName is string && data.toName.size() >= 1 && data.toName.size() <= 40
+        && data.fromUid != data.toUid
+        && data.kind in ['highfive', 'rolemodel', 'armcare']
+        && data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 16
+        && data.createdAt is timestamp;
     }
 
     match /users/{userId} {
@@ -201,6 +418,8 @@ service cloud.firestore {
           'syncIntervalDays',
           'syncGeneration',
           'hasUnreadHighlights',
+          'activeClubCode',
+          'roleModelUid',
           'updatedAt'
         ]);
 
@@ -237,6 +456,187 @@ service cloud.firestore {
           && assetId == 'avatar'
           && isOwner(userId)
           && isParentUserOwner(userId);
+      }
+
+      match /moments/{momentId} {
+        allow get: if isValidId(userId)
+          && isValidId(momentId)
+          && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(momentId)
+          && isOwner(userId)
+          && isValidTrainingMoment(incoming(), momentId, '')
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isParentUserOwner(userId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(userId)
+          && isValidId(momentId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    match /clubs/{clubCode} {
+      // Invite-code lookup only: no blanket listing of clubs
+      allow get: if isVerifiedUser() && isValidClubCode(clubCode);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidClubCode(clubCode)
+        && isValidClubSquad(incoming(), clubCode)
+        && incoming().founderUid == request.auth.uid
+        && incoming().captainUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidClubCode(clubCode)
+        && isValidClubSquad(incoming(), clubCode)
+        && (existing().founderUid == request.auth.uid || existing().captainUid == request.auth.uid)
+        && incoming().clubCode == existing().clubCode
+        && incoming().founderUid == existing().founderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'ageGroup',
+          'city',
+          'captainUid',
+          'weeklyGoalSwings',
+          'weeklyGoalCheckIns',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidClubCode(clubCode)
+        && existing().founderUid == request.auth.uid;
+
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isClubMember(clubCode));
+
+        allow list: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && existing().clubCode == clubCode
+          && isClubMember(clubCode);
+
+        allow create: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(memberUid)
+          && request.auth.uid == memberUid
+          && isValidClubMember(incoming(), clubCode, memberUid)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/clubs/$(clubCode))
+          && (incoming().role == 'member' || isClubFounder(clubCode));
+
+        allow update: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(memberUid)
+          && isValidClubMember(incoming(), clubCode, memberUid)
+          && incoming().uid == existing().uid
+          && incoming().clubCode == existing().clubCode
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            (
+              request.auth.uid == memberUid
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'jerseyNumber',
+                'position',
+                'ageGroup',
+                'avatarUrl',
+                'ovr',
+                'streakDays',
+                'weeklyXp',
+                'weeklyMinutes',
+                'weeklySwings',
+                'weeklyCheckIns',
+                'totalPhotos',
+                'lastTrainedDate',
+                'updatedAt'
+              ])
+            )
+            || (
+              isClubFounder(clubCode)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'role',
+                'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || isClubFounder(clubCode));
+      }
+
+      match /cheers/{cheerId} {
+        allow get: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(cheerId)
+          && existing().clubCode == clubCode
+          && isClubMember(clubCode);
+
+        allow list: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && existing().clubCode == clubCode
+          && isClubMember(clubCode);
+
+        allow create: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(cheerId)
+          && isValidClubCheer(incoming(), clubCode, cheerId)
+          && incoming().fromUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && isClubMember(clubCode);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(cheerId)
+          && existing().fromUid == request.auth.uid;
+      }
+
+      match /moments/{momentId} {
+        allow get: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(momentId)
+          && existing().clubCode == clubCode
+          && isClubMember(clubCode);
+
+        allow list: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && existing().clubCode == clubCode
+          && isClubMember(clubCode);
+
+        allow create: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(momentId)
+          && isValidTrainingMoment(incoming(), momentId, clubCode)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && isClubMember(clubCode);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidClubCode(clubCode)
+          && isValidId(momentId)
+          && (existing().ownerId == request.auth.uid || isClubFounder(clubCode));
       }
     }
   }
