@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FocusEvent } from 'react';
 import {
   Building2,
   Camera,
@@ -123,6 +123,24 @@ function formatSyncTime(ts: number | null): string {
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
+}
+
+function normalizeNumericInput(raw: string, maxLen: number): string {
+  const digits = raw.replace(/\D/g, '');
+  if (digits === '') return '';
+  const stripped = digits.replace(/^0+/, '');
+  return (stripped === '' ? '0' : stripped).slice(0, maxLen);
+}
+
+function selectAllOnFocus(e: FocusEvent<HTMLInputElement>) {
+  const el = e.currentTarget;
+  window.requestAnimationFrame(() => {
+    try {
+      el.setSelectionRange(0, el.value.length);
+    } catch {
+      // Ignore selection range errors on unsupported inputs
+    }
+  });
 }
 
 export function PlayerProfileSheet({
@@ -733,11 +751,15 @@ export function PlayerProfileSheet({
                   <input
                     type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
                     enterKeyHint="done"
                     maxLength={2}
+                    placeholder="0-99"
                     value={jerseyInput}
+                    onFocus={selectAllOnFocus}
                     onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                      const digits = normalizeNumericInput(e.target.value, 2);
                       setJerseyInput(digits);
                       if (digits !== '') {
                         setDraft((prev) => ({
@@ -837,11 +859,15 @@ export function PlayerProfileSheet({
                   <input
                     type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
                     enterKeyHint="done"
                     maxLength={2}
+                    placeholder="4-99"
                     value={ageInput}
+                    onFocus={selectAllOnFocus}
                     onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '').slice(0, 2);
+                      const digits = normalizeNumericInput(e.target.value, 2);
                       setAgeInput(digits);
                       if (digits !== '') {
                         setDraft((prev) => ({
@@ -861,11 +887,15 @@ export function PlayerProfileSheet({
                   <input
                     type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
                     enterKeyHint="done"
                     maxLength={3}
+                    placeholder="80-230"
                     value={heightInput}
+                    onFocus={selectAllOnFocus}
                     onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '').slice(0, 3);
+                      const digits = normalizeNumericInput(e.target.value, 3);
                       setHeightInput(digits);
                       if (digits !== '') {
                         setDraft((prev) => ({
@@ -1338,6 +1368,7 @@ export function PlayerProfileSheet({
                           type="text"
                           inputMode="numeric"
                           pattern="[0-9]*"
+                          autoComplete="off"
                           maxLength={2}
                           aria-label={`${stat.label}能力数值（范围 ${Math.min(99, 40 + stat.bonus)} 到 99）`}
                           value={displayValue}
@@ -1346,12 +1377,10 @@ export function PlayerProfileSheet({
                               ...prev,
                               [stat.key]: String(stat.total),
                             }));
-                            e.currentTarget.select();
+                            selectAllOnFocus(e);
                           }}
                           onChange={(e) => {
-                            const digits = e.target.value
-                              .replace(/\D/g, '')
-                              .slice(0, 2);
+                            const digits = normalizeNumericInput(e.target.value, 2);
                             setInputValues((prev) => ({
                               ...prev,
                               [stat.key]: digits,

@@ -474,11 +474,29 @@ export function ProPlayersView({
                   <input
                     type="text"
                     inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete="off"
                     maxLength={2}
                     value={customJersey}
-                    onChange={(e) =>
-                      setCustomJersey(e.target.value.replace(/\D/g, '').slice(0, 2))
-                    }
+                    onFocus={(e) => {
+                      const el = e.currentTarget;
+                      window.requestAnimationFrame(() => {
+                        try {
+                          el.setSelectionRange(0, el.value.length);
+                        } catch {
+                          // Ignore
+                        }
+                      });
+                    }}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '');
+                      if (digits === '') {
+                        setCustomJersey('');
+                        return;
+                      }
+                      const stripped = digits.replace(/^0+/, '');
+                      setCustomJersey((stripped === '' ? '0' : stripped).slice(0, 2));
+                    }}
                     placeholder="背号"
                     className="min-h-[38px] px-2.5 rounded-lg bg-light-surface-container-lowest border border-light-outline-variant font-mono text-xs"
                   />
