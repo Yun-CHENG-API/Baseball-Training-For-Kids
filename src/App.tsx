@@ -1464,10 +1464,12 @@ export default function App() {
     async (star: MlbStarProfile): Promise<{ count: number; error?: string }> => {
       try {
         const params = new URLSearchParams({
+          q: star.nameEn || star.nameCn,
+          label: star.nameCn || star.nameEn,
           nameEn: star.nameEn,
           nameCn: star.nameCn,
           team: `${star.teamCn} · #${star.jerseyNumber}`,
-          category: star.category,
+          category: star.category === 'pitching' ? 'pitching' : 'hitting',
           starId: star.id,
         });
         const res = await fetch(`/api/mlb-star-videos?${params.toString()}`);

@@ -116,6 +116,7 @@ export interface StatSnapshot {
 
 export interface MlbStarProfile {
   id: string;
+  mlbId?: number;
   nameCn: string;
   nameEn: string;
   teamCn: string;
@@ -128,6 +129,60 @@ export interface MlbStarProfile {
   kidTip: string;
   accentHex: string;
   isCustom?: boolean;
+}
+
+export interface MlbStarLiveCard {
+  mlbId: number;
+  fullName: string;
+  headshotUrl: string;
+  active: boolean;
+  primaryNumber: string;
+  clubNameEn: string;
+  positionAbbr: string;
+  positionNameEn: string;
+  batsThrowsCn: string;
+  age: number | null;
+  heightImperial: string;
+  heightCm: number | null;
+  weightKg: number | null;
+  birthCountry: string;
+  mlbDebutDate: string;
+  hittingStats: {
+    season: string;
+    games: number;
+    avg: string;
+    homeRuns: number;
+    rbi: number;
+    ops: string;
+    stolenBases: number;
+  } | null;
+  pitchingStats: {
+    season: string;
+    games: number;
+    era: string;
+    wins: number;
+    losses: number;
+    strikeOuts: number;
+    whip: string;
+    inningsPitched: string;
+  } | null;
+  lastGame: {
+    date: string;
+    opponent: string;
+    isHome: boolean;
+    isWin: boolean | null;
+    summary: string;
+  } | null;
+  nextGame: {
+    date: string;
+    gameDateIso: string;
+    opponent: string;
+    isHome: boolean;
+    venue: string;
+    gameTypeLabel: string;
+  } | null;
+  latestGameVideo: ProBreakdown | null;
+  fetchedAt: number;
 }
 
 export type RuleDifficulty = 'beginner' | 'intermediate' | 'pro';

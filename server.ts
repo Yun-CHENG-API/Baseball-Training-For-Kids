@@ -980,99 +980,497 @@ async function startServer() {
     }
   });
 
-  // Search real YouTube MLB mechanics / highlights for ANY MLB star (e.g. San Diego Padres' Clayton Richard, Manny Machado, or custom MLB player)
+  // Helper: fetch real YouTube MLB videoRenderer results from hardcoded youtube.com host only
+  async function searchYouTubeMlbVideos(params: {
+    query: string;
+    label: string;
+    team: string;
+    starId: string;
+    category: 'hitting' | 'pitching';
+    limit: number;
+  }): Promise<{ items: (SyncedProBreakdown & { starId?: string })[]; searchUrl: string }> {
+    const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(params.query)}`;
+    const response = await fetch(ytUrl, {
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!response.ok) {
+      throw new Error(`YouTube HTTP ${response.status}`);
+    }
+
+    const html = await response.text();
+    const syncedAt = Date.now();
+    const todayIso = new Date(syncedAt).toISOString().slice(0, 10);
+    const results: (SyncedProBreakdown & { starId?: string })[] = [];
+    const seenIds = new Set<string>();
+    const rendererRe =
+      /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"[\s\S]*?"title":\{"runs":\[\{"text":"([^"\\]*(?:\\.[^"\\]*)*)"\}\]/g;
+
+    let match: RegExpExecArray | null;
+    while ((match = rendererRe.exec(html)) !== null && results.length < params.limit) {
+      const videoId = match[1];
+      if (!VIDEO_ID_RE.test(videoId) || seenIds.has(videoId)) continue;
+      let rawTitle = match[2];
+      try {
+        rawTitle = JSON.parse(`"${rawTitle}"`) as string;
+      } catch {
+        // keep rawTitle
+      }
+      const cleanTitle = decodeXmlEntities(rawTitle).slice(0, 110);
+      if (!cleanTitle || EXCLUDED_TOPIC_RE.test(cleanTitle)) continue;
+      seenIds.add(videoId);
+
+      const category = classifyCategory(cleanTitle, params.category);
+      results.push({
+        id: `yt-star-${videoId}`,
+        starId: params.starId || undefined,
+        player: params.label,
+        team: params.team || 'MLB',
+        category,
+        title: cleanTitle,
+        subtitle: `${params.label} · MLB 比赛与动作集锦 · YouTube`,
+        duration: 'YouTube HD',
+        youtubeId: videoId,
+        channel: 'MLB YouTube',
+        isNew: true,
+        publishedAt: todayIso,
+        source: 'youtube-sync',
+        syncedAt,
+        image: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        fallbackImage:
+          category === 'pitching'
+            ? '/src/assets/images/pitching_drill_hero_1796297423165.jpg'
+            : '/src/assets/images/pro_batter_mechanics_1796297423222.jpg',
+        phases: buildPhases(category),
+      });
+    }
+
+    return { items: results, searchUrl: ytUrl };
+  }
+
+  // Search real YouTube MLB mechanics / highlights for ANY MLB star
   app.get('/api/mlb-star-videos', async (req: Request, res: Response) => {
     try {
-      const rawName = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 60) : '';
-      const rawLabel = typeof req.query.label === 'string' ? req.query.label.trim().slice(0, 40) : rawName;
+      const rawName = (
+        (typeof req.query.q === 'string' && req.query.q.trim()) ||
+        (typeof req.query.nameEn === 'string' && req.query.nameEn.trim()) ||
+        (typeof req.query.nameCn === 'string' && req.query.nameCn.trim()) ||
+        ''
+      ).slice(0, 60);
+      const rawLabel = (
+        (typeof req.query.label === 'string' && req.query.label.trim()) ||
+        (typeof req.query.nameCn === 'string' && req.query.nameCn.trim()) ||
+        rawName
+      ).slice(0, 40);
       const rawTeam = typeof req.query.team === 'string' ? req.query.team.trim().slice(0, 32) : 'MLB';
       const rawStarId = typeof req.query.starId === 'string' ? req.query.starId.trim().slice(0, 64) : '';
-      const rawCat = req.query.category === 'pitching' ? 'pitching' : 'hitting';
+      const rawCat: 'hitting' | 'pitching' =
+        req.query.category === 'pitching' ? 'pitching' : 'hitting';
 
       if (!rawName) {
         res.status(400).json({ error: '请输入 MLB 球星名字。', items: [] });
         return;
       }
 
-      const suffix =
+      const primarySuffix =
         rawCat === 'pitching'
-          ? 'MLB pitching mechanics highlights'
-          : 'MLB swing mechanics breakdown highlights';
-      const searchQuery = `${rawName} ${suffix}`;
-      // Hardcoded YouTube host only (prevents SSRF)
-      const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}`;
-
-      const response = await fetch(ytUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-        signal: AbortSignal.timeout(8000),
+          ? 'MLB pitching highlights mechanics'
+          : 'MLB swing highlights mechanics';
+      let fetched = await searchYouTubeMlbVideos({
+        query: `${rawName} ${primarySuffix}`,
+        label: rawLabel || rawName,
+        team: rawTeam,
+        starId: rawStarId,
+        category: rawCat,
+        limit: 4,
       });
 
-      if (!response.ok) {
-        throw new Error(`YouTube HTTP ${response.status}`);
-      }
-
-      const html = await response.text();
-      const syncedAt = Date.now();
-      const todayIso = new Date(syncedAt).toISOString().slice(0, 10);
-
-      // Extract videoRenderer blocks containing real 11-char videoIds & titles
-      const results: (SyncedProBreakdown & { starId?: string })[] = [];
-      const seenIds = new Set<string>();
-      const rendererRe =
-        /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"[\s\S]*?"title":\{"runs":\[\{"text":"([^"\\]*(?:\\.[^"\\]*)*)"\}\]/g;
-
-      let match: RegExpExecArray | null;
-      while ((match = rendererRe.exec(html)) !== null && results.length < 4) {
-        const videoId = match[1];
-        if (!VIDEO_ID_RE.test(videoId) || seenIds.has(videoId)) continue;
-        let rawTitle = match[2];
-        try {
-          rawTitle = JSON.parse(`"${rawTitle}"`) as string;
-        } catch {
-          // keep rawTitle
-        }
-        const cleanTitle = decodeXmlEntities(rawTitle).slice(0, 110);
-        if (!cleanTitle || EXCLUDED_TOPIC_RE.test(cleanTitle)) continue;
-        seenIds.add(videoId);
-
-        const category = classifyCategory(cleanTitle, rawCat);
-        results.push({
-          id: `yt-star-${videoId}`,
-          starId: rawStarId || undefined,
-          player: rawLabel || rawName,
-          team: rawTeam || 'MLB',
-          category,
-          title: cleanTitle,
-          subtitle: `${rawLabel || rawName} · MLB 动作拆解与比赛集锦 · YouTube`,
-          duration: 'YouTube HD',
-          youtubeId: videoId,
-          channel: 'MLB YouTube',
-          isNew: true,
-          publishedAt: todayIso,
-          source: 'youtube-sync',
-          syncedAt,
-          image: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-          fallbackImage:
-            category === 'pitching'
-              ? '/src/assets/images/pitching_drill_hero_1796297423165.jpg'
-              : '/src/assets/images/pro_batter_mechanics_1796297423222.jpg',
-          phases: buildPhases(category),
+      if (fetched.items.length === 0) {
+        fetched = await searchYouTubeMlbVideos({
+          query: `${rawName} MLB baseball highlights`,
+          label: rawLabel || rawName,
+          team: rawTeam,
+          starId: rawStarId,
+          category: rawCat,
+          limit: 4,
         });
       }
 
       res.json({
-        syncedAt,
-        items: results,
-        searchUrl: ytUrl,
+        syncedAt: Date.now(),
+        items: fetched.items,
+        searchUrl: fetched.searchUrl,
       });
     } catch {
       res.status(503).json({
         error: '暂时无法连接 YouTube 搜索该球星视频，请稍后再试。',
         items: [],
+      });
+    }
+  });
+
+  // Live MLB Official Player Card API (statsapi.mlb.com + official MLB headshots + latest match video)
+  const MLB_STAR_CARD_CACHE = new Map<
+    string,
+    { expiresAt: number; data: Record<string, unknown> }
+  >();
+
+  function feetInchesToCm(heightStr?: string): number | null {
+    if (typeof heightStr !== 'string') return null;
+    const m = heightStr.match(/(\d+)\s*'\s*(\d+)/);
+    if (!m) return null;
+    const totalInches = Number(m[1]) * 12 + Number(m[2]);
+    if (!Number.isFinite(totalInches) || totalInches <= 0) return null;
+    return Math.round(totalInches * 2.54);
+  }
+
+  function formatBatsThrowsCn(batCode?: string, pitchCode?: string): string {
+    const pitchLabel =
+      pitchCode === 'L' ? '左投' : pitchCode === 'S' ? '左右投' : '右投';
+    const batLabel =
+      batCode === 'L' ? '左打' : batCode === 'S' ? '左右开弓' : '右打';
+    return `${pitchLabel}${batLabel}`;
+  }
+
+  app.get('/api/mlb-star-card', async (req: Request, res: Response) => {
+    try {
+      const rawNameEn =
+        typeof req.query.nameEn === 'string'
+          ? req.query.nameEn.replace(/[^a-zA-Z0-9 .'\-]/g, '').trim().slice(0, 60)
+          : '';
+      const rawLabel =
+        typeof req.query.nameCn === 'string'
+          ? req.query.nameCn.trim().slice(0, 40)
+          : rawNameEn;
+      const rawStarId =
+        typeof req.query.starId === 'string'
+          ? req.query.starId.trim().slice(0, 64)
+          : '';
+      const rawCat: 'hitting' | 'pitching' =
+        req.query.category === 'pitching' ? 'pitching' : 'hitting';
+      const parsedMlbId =
+        typeof req.query.mlbId === 'string' && /^\d{1,8}$/.test(req.query.mlbId.trim())
+          ? Number(req.query.mlbId.trim())
+          : null;
+
+      if (!rawNameEn && !parsedMlbId) {
+        res.status(400).json({ error: '缺少 MLB 球星英文名或编号。' });
+        return;
+      }
+
+      const cacheKey = `${parsedMlbId ?? rawNameEn.toLowerCase()}:${rawCat}`;
+      const cached = MLB_STAR_CARD_CACHE.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json(cached.data);
+        return;
+      }
+
+      let personId = parsedMlbId;
+      if (!personId) {
+        const searchUrl = `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(rawNameEn)}&hydrate=currentTeam`;
+        const searchRes = await fetch(searchUrl, {
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!searchRes.ok) {
+          throw new Error(`MLB search HTTP ${searchRes.status}`);
+        }
+        const searchJson = (await searchRes.json()) as {
+          people?: { id: number; fullName?: string; active?: boolean }[];
+        };
+        const people = Array.isArray(searchJson.people) ? searchJson.people : [];
+        const exact =
+          people.find(
+            (p) =>
+              p.fullName?.toLowerCase() === rawNameEn.toLowerCase(),
+          ) ??
+          people.find((p) => p.active) ??
+          people[0];
+        if (!exact?.id || !Number.isInteger(exact.id)) {
+          res.status(404).json({ error: '未在 MLB 官方球员库中检索到该球员。' });
+          return;
+        }
+        personId = exact.id;
+      }
+
+      const detailUrl = `https://statsapi.mlb.com/api/v1/people/${personId}?hydrate=currentTeam,stats(group=%5Bhitting,pitching%5D,type=%5ByearByYear,gameLog,career%5D)`;
+      const detailRes = await fetch(detailUrl, {
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!detailRes.ok) {
+        throw new Error(`MLB detail HTTP ${detailRes.status}`);
+      }
+      const detailJson = (await detailRes.json()) as {
+        people?: Array<{
+          id: number;
+          fullName?: string;
+          primaryNumber?: string;
+          currentAge?: number;
+          birthDate?: string;
+          birthCountry?: string;
+          height?: string;
+          weight?: number;
+          active?: boolean;
+          mlbDebutDate?: string;
+          currentTeam?: { id?: number; name?: string };
+          primaryPosition?: { abbreviation?: string; name?: string };
+          batSide?: { code?: string };
+          pitchHand?: { code?: string };
+          stats?: Array<{
+            group?: { displayName?: string };
+            type?: { displayName?: string };
+            splits?: Array<{
+              season?: string;
+              date?: string;
+              isWin?: boolean;
+              isHome?: boolean;
+              opponent?: { name?: string };
+              team?: { name?: string };
+              game?: { gamePk?: number };
+              stat?: Record<string, unknown>;
+            }>;
+          }>;
+        }>;
+      };
+
+      const person = detailJson.people?.[0];
+      if (!person) {
+        res.status(404).json({ error: '未找到该 MLB 球员资料。' });
+        return;
+      }
+
+      const statsList = Array.isArray(person.stats) ? person.stats : [];
+      const findSplits = (group: string, type: string) =>
+        statsList.find(
+          (s) =>
+            s.group?.displayName?.toLowerCase() === group &&
+            s.type?.displayName?.toLowerCase() === type,
+        )?.splits ?? [];
+
+      const hitSeasons = findSplits('hitting', 'yearbyyear');
+      const pitchSeasons = findSplits('pitching', 'yearbyyear');
+      const hitLogs = findSplits('hitting', 'gamelog');
+      const pitchLogs = findSplits('pitching', 'gamelog');
+      const hitCareer = findSplits('hitting', 'career')[0];
+      const pitchCareer = findSplits('pitching', 'career')[0];
+
+      const latestHitSeason = hitSeasons[hitSeasons.length - 1];
+      const latestPitchSeason = pitchSeasons[pitchSeasons.length - 1];
+
+      const formatHittingBlock = (
+        split: { season?: string; stat?: Record<string, unknown> } | undefined,
+        fallbackCareer?: { stat?: Record<string, unknown> },
+      ) => {
+        const src = split?.stat ?? fallbackCareer?.stat;
+        if (!src) return null;
+        return {
+          season: split?.season ? `${split.season} 赛季` : '职业生涯',
+          games: Number(src.gamesPlayed ?? 0),
+          avg: String(src.avg ?? '.000'),
+          homeRuns: Number(src.homeRuns ?? 0),
+          rbi: Number(src.rbi ?? 0),
+          ops: String(src.ops ?? '.000'),
+          stolenBases: Number(src.stolenBases ?? 0),
+        };
+      };
+
+      const formatPitchingBlock = (
+        split: { season?: string; stat?: Record<string, unknown> } | undefined,
+        fallbackCareer?: { stat?: Record<string, unknown> },
+      ) => {
+        const src = split?.stat ?? fallbackCareer?.stat;
+        if (!src) return null;
+        return {
+          season: split?.season ? `${split.season} 赛季` : '职业生涯',
+          games: Number(src.gamesPlayed ?? 0),
+          era: String(src.era ?? '0.00'),
+          wins: Number(src.wins ?? 0),
+          losses: Number(src.losses ?? 0),
+          strikeOuts: Number(src.strikeOuts ?? 0),
+          whip: String(src.whip ?? '0.00'),
+          inningsPitched: String(src.inningsPitched ?? '0.0'),
+        };
+      };
+
+      const hittingStats = formatHittingBlock(latestHitSeason, hitCareer);
+      const pitchingStats = formatPitchingBlock(latestPitchSeason, pitchCareer);
+
+      // Pick the most recent game log (prefer pitching log for pitchers, otherwise latest date)
+      const latestHitLog = hitLogs[hitLogs.length - 1];
+      const latestPitchLog = pitchLogs[pitchLogs.length - 1];
+      let latestLog = latestHitLog;
+      if (rawCat === 'pitching' && latestPitchLog) {
+        latestLog = latestPitchLog;
+      } else if (
+        latestPitchLog &&
+        (!latestHitLog || (latestPitchLog.date ?? '') > (latestHitLog.date ?? ''))
+      ) {
+        latestLog = latestPitchLog;
+      }
+
+      const lastGame = latestLog
+        ? {
+            date: latestLog.date ?? '',
+            opponent: latestLog.opponent?.name ?? 'MLB 对手',
+            isHome: Boolean(latestLog.isHome),
+            isWin:
+              typeof latestLog.isWin === 'boolean' ? latestLog.isWin : null,
+            summary: String(latestLog.stat?.summary ?? '').trim() || '出场完成比赛',
+          }
+        : null;
+
+      // Fetch next scheduled game for active MLB team (hardcoded statsapi.mlb.com host)
+      let nextGame: {
+        date: string;
+        gameDateIso: string;
+        opponent: string;
+        isHome: boolean;
+        venue: string;
+        gameTypeLabel: string;
+      } | null = null;
+
+      const teamId = person.currentTeam?.id;
+      if (person.active && typeof teamId === 'number' && Number.isInteger(teamId) && teamId > 0) {
+        try {
+          const today = new Date();
+          const startDate = today.toISOString().slice(0, 10);
+          const future = new Date(today.getTime() + 180 * 24 * 60 * 60 * 1000);
+          const endDate = future.toISOString().slice(0, 10);
+          const schedUrl = `https://statsapi.mlb.com/api/v1/schedule?sportId=1&teamId=${teamId}&startDate=${startDate}&endDate=${endDate}`;
+          const schedRes = await fetch(schedUrl, {
+            signal: AbortSignal.timeout(6000),
+          });
+          if (schedRes.ok) {
+            const schedJson = (await schedRes.json()) as {
+              dates?: Array<{
+                date?: string;
+                games?: Array<{
+                  gameDate?: string;
+                  gameType?: string;
+                  status?: { abstractGameState?: string };
+                  venue?: { name?: string };
+                  teams?: {
+                    away?: { team?: { id?: number; name?: string } };
+                    home?: { team?: { id?: number; name?: string } };
+                  };
+                }>;
+              }>;
+            };
+            const upcomingDate = (schedJson.dates ?? []).find((d) =>
+              (d.games ?? []).some(
+                (g) => g.status?.abstractGameState !== 'Final',
+              ),
+            );
+            const g = upcomingDate?.games?.find(
+              (item) => item.status?.abstractGameState !== 'Final',
+            );
+            if (g && upcomingDate?.date) {
+              const isHome = g.teams?.home?.team?.id === teamId;
+              const oppName = isHome
+                ? g.teams?.away?.team?.name ?? '待定对手'
+                : g.teams?.home?.team?.name ?? '待定对手';
+              const gt = g.gameType;
+              const gameTypeLabel =
+                gt === 'S'
+                  ? '春训热身赛'
+                  : gt === 'P' || gt === 'F' || gt === 'D' || gt === 'L' || gt === 'W'
+                    ? '季后赛'
+                    : '常规赛';
+              nextGame = {
+                date: upcomingDate.date,
+                gameDateIso: g.gameDate ?? upcomingDate.date,
+                opponent: oppName,
+                isHome,
+                venue: g.venue?.name ?? '',
+                gameTypeLabel,
+              };
+            }
+          }
+        } catch {
+          // Non-blocking: schedule fallback renders gracefully
+        }
+      }
+
+      // Fetch latest game / highlight YouTube clip in parallel best-effort
+      let latestGameVideo: (SyncedProBreakdown & { starId?: string }) | null = null;
+      try {
+        const videoQuery = lastGame?.date
+          ? `${person.fullName || rawNameEn} ${lastGame.opponent} ${lastGame.date.slice(0, 4)} MLB highlights`
+          : `${person.fullName || rawNameEn} MLB highlights`;
+        const yt = await searchYouTubeMlbVideos({
+          query: videoQuery,
+          label: rawLabel || person.fullName || rawNameEn,
+          team: person.currentTeam?.name || 'MLB',
+          starId: rawStarId,
+          category: rawCat,
+          limit: 1,
+        });
+        latestGameVideo = yt.items[0] ?? null;
+        if (!latestGameVideo) {
+          const ytBroad = await searchYouTubeMlbVideos({
+            query: `${person.fullName || rawNameEn} MLB highlights`,
+            label: rawLabel || person.fullName || rawNameEn,
+            team: person.currentTeam?.name || 'MLB',
+            starId: rawStarId,
+            category: rawCat,
+            limit: 1,
+          });
+          latestGameVideo = ytBroad.items[0] ?? null;
+        }
+      } catch {
+        // Non-blocking: card still renders without video
+      }
+
+      const heightCm = feetInchesToCm(person.height);
+      const weightKg =
+        typeof person.weight === 'number' && Number.isFinite(person.weight)
+          ? Math.round(person.weight * 0.453592)
+          : null;
+
+      const cardPayload = {
+        mlbId: person.id,
+        fullName: person.fullName ?? rawNameEn,
+        headshotUrl: `https://img.mlbstatic.com/mlb-photos/image/upload/d_people:generic:headshot:67:current.png/w_426,q_auto:best/v1/people/${person.id}/headshot/67/current`,
+        active: Boolean(person.active),
+        primaryNumber: person.primaryNumber ?? '',
+        clubNameEn: person.currentTeam?.name ?? '',
+        positionAbbr: person.primaryPosition?.abbreviation ?? '',
+        positionNameEn: person.primaryPosition?.name ?? '',
+        batsThrowsCn: formatBatsThrowsCn(
+          person.batSide?.code,
+          person.pitchHand?.code,
+        ),
+        age: typeof person.currentAge === 'number' ? person.currentAge : null,
+        heightImperial: person.height ?? '',
+        heightCm,
+        weightKg,
+        birthCountry: person.birthCountry ?? '',
+        mlbDebutDate: person.mlbDebutDate ?? '',
+        hittingStats,
+        pitchingStats,
+        lastGame,
+        nextGame,
+        latestGameVideo,
+        fetchedAt: Date.now(),
+      };
+
+      if (MLB_STAR_CARD_CACHE.size >= 100) {
+        const firstKey = MLB_STAR_CARD_CACHE.keys().next().value;
+        if (firstKey) MLB_STAR_CARD_CACHE.delete(firstKey);
+      }
+      MLB_STAR_CARD_CACHE.set(cacheKey, {
+        expiresAt: Date.now() + CACHE_TTL_MS,
+        data: cardPayload,
+      });
+
+      res.json(cardPayload);
+    } catch {
+      res.status(503).json({
+        error: '暂时无法连接 MLB 官方数据接口，请稍后重试。',
       });
     }
   });
@@ -1757,8 +2155,31 @@ self.addEventListener('activate', (event) => {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'manifest.webmanifest'
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'no-store, no-cache, must-revalidate, proxy-revalidate',
+            );
+            res.setHeader('Pragma', 'no-cache');
+            res.setHeader('Expires', '0');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader(
+        'Cache-Control',
+        'no-store, no-cache, must-revalidate, proxy-revalidate',
+      );
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

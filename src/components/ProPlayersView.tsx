@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { MlbStarProfile, ProBreakdown, SyncIntervalDays } from '../types';
 import { MLB_STAR_CATALOG, MLB_TEAM_FILTERS } from '../data/mlbStars';
+import { MlbStarTradingCard } from './MlbStarTradingCard';
 import { ResilientImage } from './ResilientImage';
 
 interface ProPlayersViewProps {
@@ -664,88 +665,16 @@ export function ProPlayersView({
           </section>
         ) : null}
 
-        {/* Selected Star Spotlight Banner */}
+        {/* Selected Star Live MLB Trading Card */}
         {activeStar ? (
-          <section
-            aria-label={`${activeStar.nameCn} 球星名片`}
-            className="rounded-2xl text-white p-4 flex flex-col gap-3 shadow-sm"
-            style={{
-              background: `linear-gradient(135deg, ${activeStar.accentHex} 0%, #101A2D 100%)`,
-            }}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 font-mono text-lg font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-                  #{activeStar.jerseyNumber}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-[11px] text-white/75 font-mono">
-                    {activeStar.teamCn} ({activeStar.teamAbbr}) · {activeStar.position}
-                  </div>
-                  <h3 className="font-headline text-xl font-extrabold leading-tight truncate">
-                    {activeStar.nameCn}
-                  </h3>
-                  <div className="text-[11px] text-white/70 truncate">
-                    {activeStar.nameEn} · {activeStar.batsThrows}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onToggleFollowStar(activeStar.id)}
-                className="px-2.5 py-1.5 rounded-full bg-white/15 text-xs font-semibold inline-flex items-center gap-1 shrink-0 active:scale-95"
-              >
-                {followedStarIds.includes(activeStar.id) ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                    <span>已关注</span>
-                  </>
-                ) : (
-                  <>
-                    <Heart className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>关注</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            <p className="text-xs text-white/90 leading-relaxed">
-              <strong className="text-[#FDE08D]">小球员学习要点：</strong>
-              {activeStar.kidTip}
-            </p>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                disabled={fetchingStarId === activeStar.id}
-                onClick={() => void handleLoadStarVideos(activeStar)}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-white text-[#0F1C34] text-xs font-bold inline-flex items-center gap-1.5 active:scale-95 disabled:opacity-65"
-              >
-                {fetchingStarId === activeStar.id ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>
-                  {fetchingStarId === activeStar.id
-                    ? '正在搜索 YouTube 视频...'
-                    : `搜 ${activeStar.nameCn} 的 MLB 动作视频`}
-                </span>
-              </button>
-
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(
-                  `${activeStar.nameEn} MLB ${activeStar.category === 'pitching' ? 'pitching mechanics highlights' : 'swing mechanics highlights'}`,
-                )}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[38px] px-3 py-1.5 rounded-full bg-white/12 border border-white/25 text-white text-xs font-medium inline-flex items-center gap-1"
-              >
-                <span>YouTube 更多集锦</span>
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-              </a>
-            </div>
-          </section>
+          <MlbStarTradingCard
+            star={activeStar}
+            isFollowed={followedStarIds.includes(activeStar.id)}
+            isFetchingVideos={fetchingStarId === activeStar.id}
+            onToggleFollow={onToggleFollowStar}
+            onFetchVideos={(star) => void handleLoadStarVideos(star)}
+            onOpenBreakdown={onOpenBreakdown}
+          />
         ) : null}
 
         {starNotice ? (
