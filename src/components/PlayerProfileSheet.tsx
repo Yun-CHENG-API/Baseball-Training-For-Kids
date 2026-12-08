@@ -57,6 +57,7 @@ import {
   type AgeStandardGroup,
 } from '../data/abilityStandards';
 import { getPesStatColor } from '../utils/playerRatings';
+import { APP_RELEASE_DATE, APP_VERSION } from '../constants/version';
 import { AbilityStandardAssessor } from './AbilityStandardAssessor';
 import { ResilientImage } from './ResilientImage';
 
@@ -84,6 +85,7 @@ interface PlayerProfileSheetProps {
   onSignInGoogle: () => Promise<void>;
   onSignOut: () => Promise<void>;
   onForceCloudSync: () => Promise<boolean>;
+  onPullFromCloud?: () => Promise<{ ok: boolean; message: string }>;
 }
 
 /**
@@ -186,6 +188,7 @@ export function PlayerProfileSheet({
   onSignInGoogle,
   onSignOut,
   onForceCloudSync,
+  onPullFromCloud,
 }: PlayerProfileSheetProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<PlayerProfile>(profile);
@@ -230,6 +233,8 @@ export function PlayerProfileSheet({
   } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [pullingCloud, setPullingCloud] = useState(false);
+  const [copiedSyncDiag, setCopiedSyncDiag] = useState(false);
   const [assessorOpen, setAssessorOpen] = useState(false);
   const [manualStatsLocked, setManualStatsLocked] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -1877,15 +1882,32 @@ export function PlayerProfileSheet({
                         </div>
 
                         {plainSyncError ? (
-                          <p className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2">
-                            {plainSyncError}
-                          </p>
+                          <div className="text-[11px] text-[#931F0E] bg-[#FFF2F0] border border-[#F5C2C0] rounded-xl px-3 py-2 space-y-1.5">
+                            <p className="leading-relaxed break-all">{plainSyncError}</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const diagText = `[SyncDiag] ${plainSyncError} | email=${user.email ?? 'none'} | uid=${user.uid.slice(0, 8)}`;
+                                void navigator.clipboard?.writeText(diagText);
+                                setCopiedSyncDiag(true);
+                                window.setTimeout(() => setCopiedSyncDiag(false), 1800);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/80 border border-[#F5C2C0] text-[10px] font-semibold text-[#931F0E] active:scale-95"
+                            >
+                              {copiedSyncDiag ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              <span>{copiedSyncDiag ? '已复制诊断信息' : '复制诊断信息'}</span>
+                            </button>
+                          </div>
                         ) : null}
 
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
-                            disabled={syncStatus === 'syncing'}
+                            disabled={syncStatus === 'syncing' || pullingCloud}
                             onClick={() => {
                               setCloudNotice(null);
                               void onForceCloudSync().then((ok) => {
@@ -1897,7 +1919,7 @@ export function PlayerProfileSheet({
                                       }
                                     : {
                                         tone: 'err',
-                                        text: '同步未完成，请查看上方提示或检查网络后重试。',
+                                        text: '同步未完成，请查看上方提示或点「复制诊断信息」。',
                                       },
                                 );
                               });
@@ -1912,18 +1934,49 @@ export function PlayerProfileSheet({
                             <span>立即同步</span>
                           </button>
 
-                          <button
-                            type="button"
-                            disabled={signingOut}
-                            onClick={() => {
-                              void handleSignOutClick();
-                            }}
-                            className="min-h-[40px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
-                          >
-                            <LogOut className="w-3.5 h-3.5" />
-                            <span>{signingOut ? '退出中...' : '退出登录'}</span>
-                          </button>
+                          {onPullFromCloud ? (
+                            <button
+                              type="button"
+                              disabled={syncStatus === 'syncing' || pullingCloud}
+                              onClick={() => {
+                                setCloudNotice(null);
+                                setPullingCloud(true);
+                                void onPullFromCloud()
+                                  .then((res) => {
+                                    setCloudNotice({
+                                      tone: res.ok ? 'ok' : 'err',
+                                      text: res.message,
+                                    });
+                                  })
+                                  .finally(() => setPullingCloud(false));
+                              }}
+                              className="min-h-[40px] rounded-xl bg-[#1C2D4A] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
+                            >
+                              {pullingCloud ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              <span>从云端拉取</span>
+                            </button>
+                          ) : null}
                         </div>
+
+                        <button
+                          type="button"
+                          disabled={signingOut}
+                          onClick={() => {
+                            void handleSignOutClick();
+                          }}
+                          className="w-full min-h-[38px] rounded-xl bg-light-surface border border-light-outline-variant text-light-on-surface text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>{signingOut ? '退出中...' : '退出 / 切换 Google 账号'}</span>
+                        </button>
+
+                        <p className="text-[10px] text-light-on-surface-variant leading-relaxed">
+                          同一部手机可随时退出切换不同 Google 账号；多台设备互相同步数据时，请在各设备登录同一个 Google 账号。
+                        </p>
                       </div>
                     ) : (
                       <div className="space-y-2.5">
@@ -2304,6 +2357,13 @@ export function PlayerProfileSheet({
               );
             })()}
           </section>
+
+          <footer className="pt-1 pb-2 flex items-center justify-between text-[11px] text-light-on-surface-variant/80 px-1">
+            <span>钻石棒球俱乐部 · 正式版</span>
+            <span className="font-mono font-semibold tracking-tight text-light-on-surface-variant">
+              {APP_VERSION} ({APP_RELEASE_DATE})
+            </span>
+          </footer>
         </div>
       </div>
     </div>

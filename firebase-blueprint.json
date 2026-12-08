@@ -9,7 +9,7 @@
           "type": "string",
           "description": "Firebase Auth UID of the owning athlete/parent account.",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "playerProfile": {
           "type": "object",
@@ -124,7 +124,7 @@
         "ownerId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "avatarUrl": {
           "type": "string",
@@ -163,12 +163,12 @@
         "founderUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "captainUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "weeklyGoalSwings": {
           "type": "number"
@@ -206,7 +206,7 @@
         "uid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "clubCode": {
           "type": "string",
@@ -299,7 +299,7 @@
         "id": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "clubCode": {
           "type": "string",
@@ -309,7 +309,7 @@
         "fromUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "fromName": {
           "type": "string",
@@ -318,7 +318,7 @@
         "toUid": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "toName": {
           "type": "string",
@@ -357,12 +357,12 @@
         "id": {
           "type": "string",
           "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "ownerId": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "clubCode": {
           "type": "string",

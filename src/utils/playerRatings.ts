@@ -321,13 +321,14 @@ export function sanitizePlayerProfile(
       ).slice(0, 9)
     : [...DEFAULT_PLAYER_PROFILE.preferredPositions];
 
+  const safeNum = (val: unknown, fallback: number): number =>
+    typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+
   return {
     name: cleanName,
     jerseyNumber: Math.round(
       clamp(
-        typeof raw?.jerseyNumber === 'number'
-          ? raw.jerseyNumber
-          : DEFAULT_PLAYER_PROFILE.jerseyNumber,
+        safeNum(raw?.jerseyNumber, DEFAULT_PLAYER_PROFILE.jerseyNumber),
         0,
         99,
       ),
@@ -338,17 +339,11 @@ export function sanitizePlayerProfile(
     ageGroup: cleanAgeGroup,
     gender: cleanGender,
     age: Math.round(
-      clamp(
-        typeof raw?.age === 'number' ? raw.age : DEFAULT_PLAYER_PROFILE.age,
-        4,
-        99,
-      ),
+      clamp(safeNum(raw?.age, DEFAULT_PLAYER_PROFILE.age), 4, 99),
     ),
     heightCm: Math.round(
       clamp(
-        typeof raw?.heightCm === 'number'
-          ? raw.heightCm
-          : DEFAULT_PLAYER_PROFILE.heightCm,
+        safeNum(raw?.heightCm, DEFAULT_PLAYER_PROFILE.heightCm),
         80,
         230,
       ),
@@ -356,12 +351,24 @@ export function sanitizePlayerProfile(
     location: cleanLocation,
     clubName: cleanClubName,
     baseStats: {
-      contact: Math.round(clamp(base.contact ?? DEFAULT_PLAYER_PROFILE.baseStats.contact, 40, 99)),
-      power: Math.round(clamp(base.power ?? DEFAULT_PLAYER_PROFILE.baseStats.power, 40, 99)),
-      control: Math.round(clamp(base.control ?? DEFAULT_PLAYER_PROFILE.baseStats.control, 40, 99)),
-      fielding: Math.round(clamp(base.fielding ?? DEFAULT_PLAYER_PROFILE.baseStats.fielding, 40, 99)),
-      speed: Math.round(clamp(base.speed ?? DEFAULT_PLAYER_PROFILE.baseStats.speed, 40, 99)),
-      stamina: Math.round(clamp(base.stamina ?? DEFAULT_PLAYER_PROFILE.baseStats.stamina, 40, 99)),
+      contact: Math.round(
+        clamp(safeNum(base.contact, DEFAULT_PLAYER_PROFILE.baseStats.contact), 40, 99),
+      ),
+      power: Math.round(
+        clamp(safeNum(base.power, DEFAULT_PLAYER_PROFILE.baseStats.power), 40, 99),
+      ),
+      control: Math.round(
+        clamp(safeNum(base.control, DEFAULT_PLAYER_PROFILE.baseStats.control), 40, 99),
+      ),
+      fielding: Math.round(
+        clamp(safeNum(base.fielding, DEFAULT_PLAYER_PROFILE.baseStats.fielding), 40, 99),
+      ),
+      speed: Math.round(
+        clamp(safeNum(base.speed, DEFAULT_PLAYER_PROFILE.baseStats.speed), 40, 99),
+      ),
+      stamina: Math.round(
+        clamp(safeNum(base.stamina, DEFAULT_PLAYER_PROFILE.baseStats.stamina), 40, 99),
+      ),
     },
   };
 }

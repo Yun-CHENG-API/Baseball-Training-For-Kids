@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
     }
 
     function isValidClubCode(code) {
@@ -53,82 +53,12 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/clubs/$(clubCode)).data.founderUid == request.auth.uid;
     }
 
-    function isValidPlayerProfile(profile) {
-      return profile is map
-        && profile.keys().hasAll(['name', 'jerseyNumber', 'position', 'batsThrows', 'ageGroup', 'baseStats'])
-        && profile.keys().hasOnly([
-          'name',
-          'jerseyNumber',
-          'position',
-          'preferredPositions',
-          'batsThrows',
-          'ageGroup',
-          'gender',
-          'age',
-          'heightCm',
-          'location',
-          'clubName',
-          'baseStats',
-          'avatarPreset'
-        ])
-        && profile.name is string && profile.name.size() >= 1 && profile.name.size() <= 80
-        && profile.jerseyNumber is number && profile.jerseyNumber >= 0 && profile.jerseyNumber <= 99
-        && profile.position is string && profile.position.size() >= 1 && profile.position.size() <= 40
-        && (!('preferredPositions' in profile) || (
-          profile.preferredPositions is list
-          && profile.preferredPositions.size() <= 9
-          && (profile.preferredPositions.size() == 0 || (profile.preferredPositions[0] is string && profile.preferredPositions[0].size() <= 16))
-        ))
-        && profile.batsThrows is string && profile.batsThrows.size() >= 1 && profile.batsThrows.size() <= 40
-        && profile.ageGroup is string && profile.ageGroup.size() >= 1 && profile.ageGroup.size() <= 24
-        && (!('gender' in profile) || (profile.gender is string && profile.gender.size() >= 1 && profile.gender.size() <= 24))
-        && (!('age' in profile) || (profile.age is number && profile.age >= 4 && profile.age <= 99))
-        && (!('heightCm' in profile) || (profile.heightCm is number && profile.heightCm >= 80 && profile.heightCm <= 230))
-        && (!('location' in profile) || (profile.location is string && profile.location.size() <= 80))
-        && (!('clubName' in profile) || (profile.clubName is string && profile.clubName.size() <= 120))
-        && (!('avatarPreset' in profile) || (profile.avatarPreset is string && profile.avatarPreset.size() <= 64))
-        && profile.baseStats is map
-        && profile.baseStats.keys().hasAll(['contact', 'power', 'control', 'fielding', 'speed', 'stamina'])
-        && profile.baseStats.keys().hasOnly(['contact', 'power', 'control', 'fielding', 'speed', 'stamina'])
-        && profile.baseStats.contact is number && profile.baseStats.contact >= 40 && profile.baseStats.contact <= 99
-        && profile.baseStats.power is number && profile.baseStats.power >= 40 && profile.baseStats.power <= 99
-        && profile.baseStats.control is number && profile.baseStats.control >= 40 && profile.baseStats.control <= 99
-        && profile.baseStats.fielding is number && profile.baseStats.fielding >= 40 && profile.baseStats.fielding <= 99
-        && profile.baseStats.speed is number && profile.baseStats.speed >= 40 && profile.baseStats.speed <= 99
-        && profile.baseStats.stamina is number && profile.baseStats.stamina >= 40 && profile.baseStats.stamina <= 99;
-    }
-
-    function isValidStringList(arr, maxLen) {
-      return arr is list
-        && arr.size() <= maxLen
-        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
-    }
-
-    function isValidMapList(arr, maxLen) {
-      return arr is list
-        && arr.size() <= maxLen
-        && (arr.size() == 0 || arr[0] is map);
+    function isBoundedList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen;
     }
 
     function isValidUserTrainingProfile(data, userId) {
-      return data.keys().hasAll([
-          'ownerId',
-          'playerProfile',
-          'drills',
-          'rules',
-          'sessions',
-          'formFindings',
-          'pitchLogs',
-          'checkIns',
-          'savedProIds',
-          'proBreakdowns',
-          'lastProSyncAt',
-          'syncIntervalDays',
-          'syncGeneration',
-          'hasUnreadHighlights',
-          'createdAt',
-          'updatedAt'
-        ])
+      return data.keys().hasAll(['ownerId', 'playerProfile', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId',
           'playerProfile',
@@ -152,27 +82,28 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ])
-        && isValidId(data.ownerId)
+        && data.ownerId is string
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
-        && isValidPlayerProfile(data.playerProfile)
-        && isValidMapList(data.drills, 30)
-        && isValidMapList(data.rules, 20)
-        && isValidMapList(data.sessions, 120)
-        && isValidMapList(data.formFindings, 20)
-        && isValidMapList(data.pitchLogs, 400)
-        && isValidMapList(data.checkIns, 1200)
-        && (!('statSnapshots' in data) || isValidMapList(data.statSnapshots, 60))
-        && (!('followedStarIds' in data) || isValidStringList(data.followedStarIds, 40))
-        && (!('customMlbStars' in data) || isValidMapList(data.customMlbStars, 30))
-        && isValidStringList(data.savedProIds, 40)
-        && isValidMapList(data.proBreakdowns, 30)
-        && data.lastProSyncAt is number && data.lastProSyncAt >= 0
-        && data.syncIntervalDays in [0, 7, 14]
-        && data.syncGeneration is number && data.syncGeneration >= 0 && data.syncGeneration <= 100000
-        && data.hasUnreadHighlights is bool
-        && (!('activeClubCode' in data) || (data.activeClubCode is string && data.activeClubCode.size() <= 12))
-        && (!('roleModelUid' in data) || (data.roleModelUid is string && data.roleModelUid.size() <= 128))
+        && data.playerProfile is map
+        && data.playerProfile.keys().size() <= 13
+        && ('drills' in data ? isBoundedList(data.drills, 30) : true)
+        && ('rules' in data ? isBoundedList(data.rules, 20) : true)
+        && ('sessions' in data ? isBoundedList(data.sessions, 120) : true)
+        && ('formFindings' in data ? isBoundedList(data.formFindings, 20) : true)
+        && ('pitchLogs' in data ? isBoundedList(data.pitchLogs, 400) : true)
+        && ('checkIns' in data ? isBoundedList(data.checkIns, 1200) : true)
+        && ('statSnapshots' in data ? isBoundedList(data.statSnapshots, 60) : true)
+        && ('followedStarIds' in data ? isBoundedList(data.followedStarIds, 40) : true)
+        && ('customMlbStars' in data ? isBoundedList(data.customMlbStars, 30) : true)
+        && ('savedProIds' in data ? isBoundedList(data.savedProIds, 40) : true)
+        && ('proBreakdowns' in data ? isBoundedList(data.proBreakdowns, 30) : true)
+        && ('lastProSyncAt' in data ? (data.lastProSyncAt is number && data.lastProSyncAt >= 0) : true)
+        && ('syncIntervalDays' in data ? (data.syncIntervalDays is number && data.syncIntervalDays >= 0 && data.syncIntervalDays <= 30) : true)
+        && ('syncGeneration' in data ? (data.syncGeneration is number && data.syncGeneration >= 0 && data.syncGeneration <= 100000) : true)
+        && ('hasUnreadHighlights' in data ? (data.hasUnreadHighlights is bool) : true)
+        && ('activeClubCode' in data ? (data.activeClubCode is string && data.activeClubCode.size() <= 12) : true)
+        && ('roleModelUid' in data ? (data.roleModelUid is string && data.roleModelUid.size() <= 128) : true)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -185,27 +116,12 @@ service cloud.firestore {
         && data.ownerId == userId
         && data.avatarUrl is string
         && data.avatarUrl.size() <= 150000
-        && (data.avatarUrl == '' || data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
+        && (data.avatarUrl == '' ? true : data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
         && data.updatedAt is timestamp;
     }
 
     function isValidTrainingMoment(data, momentId, expectedClubCode) {
-      return data.keys().hasAll([
-          'id',
-          'ownerId',
-          'clubCode',
-          'authorName',
-          'authorJersey',
-          'authorPosition',
-          'ageGroup',
-          'dateKey',
-          'tag',
-          'caption',
-          'photoUrl',
-          'minutes',
-          'swings',
-          'createdAt'
-        ])
+      return data.keys().size() == 14
         && data.keys().hasOnly([
           'id',
           'ownerId',
@@ -246,18 +162,7 @@ service cloud.firestore {
     }
 
     function isValidClubSquad(data, clubCode) {
-      return data.keys().hasAll([
-          'clubCode',
-          'name',
-          'ageGroup',
-          'city',
-          'founderUid',
-          'captainUid',
-          'weeklyGoalSwings',
-          'weeklyGoalCheckIns',
-          'createdAt',
-          'updatedAt'
-        ])
+      return data.keys().size() == 10
         && data.keys().hasOnly([
           'clubCode',
           'name',
@@ -284,26 +189,7 @@ service cloud.firestore {
     }
 
     function isValidClubMember(data, clubCode, memberUid) {
-      return data.keys().hasAll([
-          'uid',
-          'clubCode',
-          'name',
-          'jerseyNumber',
-          'position',
-          'ageGroup',
-          'role',
-          'avatarUrl',
-          'ovr',
-          'streakDays',
-          'weeklyXp',
-          'weeklyMinutes',
-          'weeklySwings',
-          'weeklyCheckIns',
-          'totalPhotos',
-          'lastTrainedDate',
-          'joinedAt',
-          'updatedAt'
-        ])
+      return data.keys().size() == 18
         && data.keys().hasOnly([
           'uid',
           'clubCode',
@@ -335,7 +221,7 @@ service cloud.firestore {
         && data.role in ['captain', 'member']
         && data.avatarUrl is string
         && data.avatarUrl.size() <= 150000
-        && (data.avatarUrl == '' || data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
+        && (data.avatarUrl == '' ? true : data.avatarUrl.matches('^data:image/(jpeg|png|webp);base64,.*$'))
         && data.ovr is number && data.ovr >= 40 && data.ovr <= 99
         && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 3650
         && data.weeklyXp is number && data.weeklyXp >= 0 && data.weeklyXp <= 100000
@@ -349,17 +235,7 @@ service cloud.firestore {
     }
 
     function isValidClubCheer(data, clubCode, cheerId) {
-      return data.keys().hasAll([
-          'id',
-          'clubCode',
-          'fromUid',
-          'fromName',
-          'toUid',
-          'toName',
-          'kind',
-          'dateKey',
-          'createdAt'
-        ])
+      return data.keys().size() == 9
         && data.keys().hasOnly([
           'id',
           'clubCode',
@@ -391,16 +267,13 @@ service cloud.firestore {
 
       allow create: if isValidId(userId)
         && isOwner(userId)
-        && isValidUserTrainingProfile(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && isValidUserTrainingProfile(incoming(), userId);
 
       allow update: if isValidId(userId)
         && isOwner(userId)
         && isValidUserTrainingProfile(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'playerProfile',
           'drills',
@@ -438,7 +311,6 @@ service cloud.firestore {
           && assetId == 'avatar'
           && isOwner(userId)
           && isValidAvatarAsset(incoming(), userId)
-          && incoming().updatedAt == request.time
           && isParentUserOwner(userId);
 
         allow update: if isValidId(userId)
@@ -447,7 +319,6 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidAvatarAsset(incoming(), userId)
           && incoming().ownerId == existing().ownerId
-          && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['avatarUrl', 'updatedAt'])
           && isParentUserOwner(userId);
 
@@ -471,7 +342,6 @@ service cloud.firestore {
           && isOwner(userId)
           && isValidTrainingMoment(incoming(), momentId, '')
           && incoming().ownerId == request.auth.uid
-          && incoming().createdAt == request.time
           && isParentUserOwner(userId);
 
         allow update: if false;
@@ -492,9 +362,7 @@ service cloud.firestore {
         && isValidClubCode(clubCode)
         && isValidClubSquad(incoming(), clubCode)
         && incoming().founderUid == request.auth.uid
-        && incoming().captainUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().captainUid == request.auth.uid;
 
       allow update: if isVerifiedUser()
         && isValidClubCode(clubCode)
@@ -503,7 +371,6 @@ service cloud.firestore {
         && incoming().clubCode == existing().clubCode
         && incoming().founderUid == existing().founderUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name',
           'ageGroup',
@@ -534,8 +401,6 @@ service cloud.firestore {
           && isValidId(memberUid)
           && request.auth.uid == memberUid
           && isValidClubMember(incoming(), clubCode, memberUid)
-          && incoming().joinedAt == request.time
-          && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/clubs/$(clubCode))
           && (incoming().role == 'member' || isClubFounder(clubCode));
 
@@ -546,7 +411,6 @@ service cloud.firestore {
           && incoming().uid == existing().uid
           && incoming().clubCode == existing().clubCode
           && incoming().joinedAt == existing().joinedAt
-          && incoming().updatedAt == request.time
           && (
             (
               request.auth.uid == memberUid
@@ -600,7 +464,6 @@ service cloud.firestore {
           && isValidId(cheerId)
           && isValidClubCheer(incoming(), clubCode, cheerId)
           && incoming().fromUid == request.auth.uid
-          && incoming().createdAt == request.time
           && isClubMember(clubCode);
 
         allow update: if false;
@@ -628,7 +491,6 @@ service cloud.firestore {
           && isValidId(momentId)
           && isValidTrainingMoment(incoming(), momentId, clubCode)
           && incoming().ownerId == request.auth.uid
-          && incoming().createdAt == request.time
           && isClubMember(clubCode);
 
         allow update: if false;

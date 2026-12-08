@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -47,6 +48,7 @@ import {
   buildInitialStatSnapshots,
 } from './data/trainingData';
 import { DEFAULT_FOLLOWED_STAR_IDS } from './data/mlbStars';
+import { APP_VERSION } from './constants/version';
 import {
   INITIAL_WAVE_RULES,
   RULE_LIBRARY_CATALOG,
@@ -120,11 +122,132 @@ import {
 
 const STORAGE_KEY = 'diamond_club_state_v1';
 const CLOUD_DIRTY_KEY = 'diamond_club_cloud_dirty_v1';
+const LAST_AUTH_UID_KEY = 'diamond_club_last_auth_uid_v1';
 const RULES_PROGRESS_KEY = 'diamond_club_rules_progress_v1';
 const AVATAR_STORAGE_KEY = 'diamond_club_avatar_v1';
 const ICLOUD_BACKUP_KEY = 'diamond_club_icloud_backup_v1';
 const ICLOUD_DISMISS_KEY = 'diamond_club_icloud_dismiss_v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const ALLOWED_USER_DOC_KEYS = new Set([
+  'ownerId',
+  'playerProfile',
+  'drills',
+  'rules',
+  'sessions',
+  'formFindings',
+  'pitchLogs',
+  'checkIns',
+  'statSnapshots',
+  'followedStarIds',
+  'customMlbStars',
+  'savedProIds',
+  'proBreakdowns',
+  'lastProSyncAt',
+  'syncIntervalDays',
+  'syncGeneration',
+  'hasUnreadHighlights',
+  'activeClubCode',
+  'roleModelUid',
+  'createdAt',
+  'updatedAt',
+]);
+
+function loadLastAuthUid(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_AUTH_UID_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastAuthUid(uid: string | null): void {
+  try {
+    if (uid) {
+      window.localStorage.setItem(LAST_AUTH_UID_KEY, uid);
+    } else {
+      window.localStorage.removeItem(LAST_AUTH_UID_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function diagnoseUserDocPayload(
+  uid: string,
+  payload: SyncableTrainingPayload,
+  serializedJson: string,
+): string | null {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) return 'uid-format';
+  const bytes = new TextEncoder().encode(serializedJson).length;
+  if (bytes > 950_000) return `doc-too-large:${Math.round(bytes / 1024)}KB`;
+
+  const topKeys = Object.keys(payload);
+  for (const k of topKeys) {
+    if (!ALLOWED_USER_DOC_KEYS.has(k)) return `extra-key:${k}`;
+  }
+
+  const p = payload.playerProfile;
+  if (!p || typeof p !== 'object') return 'profile.missing';
+  const allowedProfileKeys = new Set([
+    'name',
+    'jerseyNumber',
+    'position',
+    'preferredPositions',
+    'batsThrows',
+    'ageGroup',
+    'gender',
+    'age',
+    'heightCm',
+    'location',
+    'clubName',
+    'baseStats',
+    'avatarPreset',
+  ]);
+  for (const k of Object.keys(p)) {
+    if (!allowedProfileKeys.has(k)) return `profile.extra:${k}`;
+  }
+  if (typeof p.name !== 'string' || p.name.length < 1 || p.name.length > 80) return 'profile.name';
+  if (typeof p.jerseyNumber !== 'number' || p.jerseyNumber < 0 || p.jerseyNumber > 99) return 'profile.jerseyNumber';
+  if (typeof p.position !== 'string' || p.position.length < 1 || p.position.length > 40) return 'profile.position';
+  if (typeof p.batsThrows !== 'string' || p.batsThrows.length < 1 || p.batsThrows.length > 40) return 'profile.batsThrows';
+  if (typeof p.ageGroup !== 'string' || p.ageGroup.length < 1 || p.ageGroup.length > 24) return 'profile.ageGroup';
+  if ('gender' in p && (typeof p.gender !== 'string' || p.gender.length < 1 || p.gender.length > 24)) return 'profile.gender';
+  if ('age' in p && (typeof p.age !== 'number' || p.age < 4 || p.age > 99)) return 'profile.age';
+  if ('heightCm' in p && (typeof p.heightCm !== 'number' || p.heightCm < 80 || p.heightCm > 230)) return 'profile.heightCm';
+  if ('location' in p && (typeof p.location !== 'string' || p.location.length > 80)) return 'profile.location';
+  if ('clubName' in p && (typeof p.clubName !== 'string' || p.clubName.length > 120)) return 'profile.clubName';
+  if ('preferredPositions' in p) {
+    if (!Array.isArray(p.preferredPositions) || p.preferredPositions.length > 9) return 'profile.preferredPositions';
+    if (p.preferredPositions.length > 0 && (typeof p.preferredPositions[0] !== 'string' || p.preferredPositions[0].length > 16)) {
+      return 'profile.preferredPositions[0]';
+    }
+  }
+  const b = p.baseStats;
+  for (const k of ['contact', 'power', 'control', 'fielding', 'speed', 'stamina'] as const) {
+    if (typeof b?.[k] !== 'number' || b[k] < 40 || b[k] > 99) {
+      return `profile.baseStats.${k}`;
+    }
+  }
+  if (![0, 7, 14].includes(payload.syncIntervalDays)) return 'syncIntervalDays';
+  if (typeof payload.lastProSyncAt !== 'number' || payload.lastProSyncAt < 0) return 'lastProSyncAt';
+  if (typeof payload.syncGeneration !== 'number' || payload.syncGeneration < 0 || payload.syncGeneration > 100000) return 'syncGeneration';
+  if (typeof payload.hasUnreadHighlights !== 'boolean') return 'hasUnreadHighlights';
+  if (payload.drills.length > 30 || (payload.drills.length > 0 && typeof payload.drills[0] !== 'object')) return 'drills';
+  if (payload.rules.length > 20 || (payload.rules.length > 0 && typeof payload.rules[0] !== 'object')) return 'rules';
+  if (payload.sessions.length > 120 || (payload.sessions.length > 0 && typeof payload.sessions[0] !== 'object')) return 'sessions';
+  if (payload.formFindings.length > 20 || (payload.formFindings.length > 0 && typeof payload.formFindings[0] !== 'object')) return 'formFindings';
+  if (payload.pitchLogs.length > 400 || (payload.pitchLogs.length > 0 && typeof payload.pitchLogs[0] !== 'object')) return 'pitchLogs';
+  if (payload.checkIns.length > 1200 || (payload.checkIns.length > 0 && typeof payload.checkIns[0] !== 'object')) return 'checkIns';
+  if (payload.statSnapshots.length > 60 || (payload.statSnapshots.length > 0 && typeof payload.statSnapshots[0] !== 'object')) return 'statSnapshots';
+  if (payload.followedStarIds.length > 40 || (payload.followedStarIds.length > 0 && (typeof payload.followedStarIds[0] !== 'string' || payload.followedStarIds[0].length > 128))) return 'followedStarIds';
+  if (payload.customMlbStars.length > 30 || (payload.customMlbStars.length > 0 && typeof payload.customMlbStars[0] !== 'object')) return 'customMlbStars';
+  if (payload.savedProIds.length > 40 || (payload.savedProIds.length > 0 && (typeof payload.savedProIds[0] !== 'string' || payload.savedProIds[0].length > 128))) return 'savedProIds';
+  if (payload.proBreakdowns.length > 30 || (payload.proBreakdowns.length > 0 && typeof payload.proBreakdowns[0] !== 'object')) return 'proBreakdowns';
+  if (typeof payload.activeClubCode === 'string' && payload.activeClubCode.length > 12) return 'activeClubCode';
+  if (typeof payload.roleModelUid === 'string' && payload.roleModelUid.length > 128) return 'roleModelUid';
+  return null;
+}
 
 function loadCloudDirtyFlag(): boolean {
   try {
@@ -662,7 +785,14 @@ export default function App() {
         lastLocalMutationAtRef.current = Date.now();
         setCloudSyncStatus('syncing');
 
-        let activeStage: 'create' | 'update' | 'migrate' = mode;
+        let activeStage:
+          | 'create-set'
+          | 'create-get'
+          | 'create-retry'
+          | 'update'
+          | 'migrate-get'
+          | 'migrate-delete'
+          | 'migrate-create' = mode === 'create' ? 'create-set' : 'update';
 
         try {
           const sanitizedPayload = sanitizeTrainingPayloadForCloud(payloadToWrite);
@@ -678,22 +808,63 @@ export default function App() {
             hasSeededCloudRef.current = true;
           };
 
+          const inspectServerDoc = async (): Promise<{
+            exists: boolean;
+            malformed: boolean;
+            extraKeys: string[];
+            ownerMatch: boolean;
+            validCreatedAt: boolean;
+          }> => {
+            const snap = await getDocFromServer(userDocRef);
+            if (!snap.exists()) {
+              return {
+                exists: false,
+                malformed: false,
+                extraKeys: [],
+                ownerMatch: true,
+                validCreatedAt: true,
+              };
+            }
+            const raw = snap.data() as Record<string, unknown>;
+            const extraKeys = Object.keys(raw).filter(
+              (k) => !ALLOWED_USER_DOC_KEYS.has(k),
+            );
+            const validCreatedAt =
+              typeof (raw.createdAt as { toMillis?: unknown } | null)?.toMillis ===
+              'function';
+            const ownerMatch = raw.ownerId === uid;
+            return {
+              exists: true,
+              malformed: extraKeys.length > 0 || !ownerMatch || !validCreatedAt,
+              extraKeys,
+              ownerMatch,
+              validCreatedAt,
+            };
+          };
+
           const migrateAndCreate = async () => {
-            activeStage = 'migrate';
             isMigratingCloudDocRef.current = true;
             hasSeededCloudRef.current = true;
             try {
-              try {
-                await deleteDoc(userDocRef);
-              } catch (delErr) {
-                const delCode =
-                  typeof (delErr as { code?: unknown })?.code === 'string'
-                    ? (delErr as { code: string }).code
-                    : '';
-                if (delCode && delCode !== 'not-found') {
-                  throw delErr;
-                }
+              activeStage = 'migrate-get';
+              const serverState = await inspectServerDoc();
+              if (serverState.exists && !serverState.malformed) {
+                // Server doc is valid — refresh ID token and retry update instead of deleting!
+                await currentUser.getIdToken(true);
+                activeStage = 'update';
+                await writeUpdate();
+                return;
               }
+              if (serverState.exists && serverState.malformed) {
+                activeStage = 'migrate-delete';
+                await deleteDoc(userDocRef);
+                cloudDocExistsRef.current = false;
+                existingDocNeedsMigrationRef.current = false;
+              } else if (!serverState.exists) {
+                cloudDocExistsRef.current = false;
+                existingDocNeedsMigrationRef.current = false;
+              }
+              activeStage = 'migrate-create';
               await writeCreate();
             } finally {
               isMigratingCloudDocRef.current = false;
@@ -721,11 +892,18 @@ export default function App() {
                     ? (updateErr as { code: string }).code
                     : '';
                 if (updateCode === 'not-found') {
-                  activeStage = 'create';
+                  cloudDocExistsRef.current = false;
+                  existingDocNeedsMigrationRef.current = false;
+                  activeStage = 'create-set';
                   await writeCreate();
                 } else if (updateCode === 'permission-denied') {
-                  // Self-heal legacy/malformed user docs (deprecated keys, missing/non-Timestamp createdAt, etc.)
-                  await migrateAndCreate();
+                  // First refresh auth token in case of stale iOS PWA session, then inspect/self-heal
+                  try {
+                    await currentUser.getIdToken(true);
+                    await writeUpdate();
+                  } catch {
+                    await migrateAndCreate();
+                  }
                 } else {
                   throw updateErr;
                 }
@@ -733,6 +911,7 @@ export default function App() {
             }
           } else {
             try {
+              activeStage = 'create-set';
               await writeCreate();
             } catch (createErr) {
               const createCode =
@@ -740,20 +919,19 @@ export default function App() {
                   ? (createErr as { code: string }).code
                   : '';
               if (createCode === 'permission-denied') {
-                // Doc may already exist on the server (so setDoc hit allow update and failed immutable createdAt)
-                try {
+                await currentUser.getIdToken(true);
+                activeStage = 'create-get';
+                const serverState = await inspectServerDoc();
+                if (!serverState.exists) {
+                  cloudDocExistsRef.current = false;
+                  existingDocNeedsMigrationRef.current = false;
+                  activeStage = 'create-retry';
+                  await writeCreate();
+                } else if (serverState.malformed) {
+                  await migrateAndCreate();
+                } else {
                   activeStage = 'update';
                   await writeUpdate();
-                } catch (fallbackUpdateErr) {
-                  const fbCode =
-                    typeof (fallbackUpdateErr as { code?: unknown })?.code === 'string'
-                      ? (fallbackUpdateErr as { code: string }).code
-                      : '';
-                  if (fbCode === 'permission-denied') {
-                    await migrateAndCreate();
-                  } else {
-                    throw fallbackUpdateErr;
-                  }
                 }
               } else {
                 throw createErr;
@@ -779,6 +957,79 @@ export default function App() {
             typeof (err as { code?: unknown })?.code === 'string'
               ? (err as { code: string }).code
               : '';
+          const sanitizedDiag = sanitizeTrainingPayloadForCloud(payloadToWrite);
+          const diagField = diagnoseUserDocPayload(uid, sanitizedDiag, serialized);
+          const kb = Math.max(
+            1,
+            Math.round(new TextEncoder().encode(serialized).length / 1024),
+          );
+          const host =
+            typeof window !== 'undefined' ? window.location.hostname : '';
+          const shapeTag = `k:${Object.keys(sanitizedDiag).length + 3}/pk:${
+            Object.keys(sanitizedDiag.playerProfile).length
+          }/bk:${Object.keys(sanitizedDiag.playerProfile.baseStats).length}/si:${
+            sanitizedDiag.syncIntervalDays
+          }/sg:${sanitizedDiag.syncGeneration}/ac:${
+            (sanitizedDiag.activeClubCode ?? '').length
+          }/rm:${(sanitizedDiag.roleModelUid ?? '').length}/pp:${
+            sanitizedDiag.playerProfile.preferredPositions?.length ?? 0
+          }/n:${[
+            sanitizedDiag.drills.length,
+            sanitizedDiag.rules.length,
+            sanitizedDiag.sessions.length,
+            sanitizedDiag.formFindings.length,
+            sanitizedDiag.pitchLogs.length,
+            sanitizedDiag.checkIns.length,
+            sanitizedDiag.statSnapshots.length,
+            sanitizedDiag.followedStarIds.length,
+            sanitizedDiag.customMlbStars.length,
+            sanitizedDiag.savedProIds.length,
+            sanitizedDiag.proBreakdowns.length,
+          ].join(',')}`;
+
+          let probeDetail = '';
+          if (code === 'permission-denied') {
+            let jwtVerified = 'unk';
+            let getProbe = 'skip';
+            try {
+              const tokenRes = await currentUser.getIdTokenResult();
+              jwtVerified = String(tokenRes.claims.email_verified ?? 'missing');
+            } catch {
+              jwtVerified = 'err';
+            }
+            try {
+              const snap = await getDocFromServer(userDocRef);
+              if (!snap.exists()) {
+                getProbe = 'missing';
+              } else {
+                const raw = snap.data() as Record<string, unknown>;
+                const extras = Object.keys(raw)
+                  .filter((k) => !ALLOWED_USER_DOC_KEYS.has(k))
+                  .slice(0, 3);
+                const hasTs =
+                  typeof (raw.createdAt as { toMillis?: unknown } | null)?.toMillis ===
+                  'function';
+                getProbe = `exists(own:${raw.ownerId === uid ? 1 : 0},ts:${hasTs ? 1 : 0}${
+                  extras.length > 0 ? `,ex:${extras.join('|')}` : ''
+                })`;
+              }
+            } catch (probeErr) {
+              const probeCode =
+                typeof (probeErr as { code?: unknown })?.code === 'string'
+                  ? (probeErr as { code: string }).code
+                  : 'err';
+              getProbe = `err:${probeCode}`;
+            }
+            probeDetail = ` · jwtV:${jwtVerified} · get:${getProbe} · ${shapeTag}`;
+          }
+
+          const rawMsg =
+            err instanceof Error ? err.message.replace(/\s+/g, ' ').slice(0, 64) : '';
+          const diagDetail = `${code || 'unknown'}/${activeStage} · ${APP_VERSION} · verified:${String(
+            currentUser.emailVerified,
+          )}${probeDetail} · ${kb}KB${diagField ? ` · field:${diagField}` : ''}${
+            rawMsg ? ` · ${rawMsg}` : ''
+          } · ${host}`;
           try {
             handleFirestoreError(
               err,
@@ -788,9 +1039,7 @@ export default function App() {
           } catch {
             setCloudSyncStatus('error');
             setCloudSyncError(
-              code
-                ? `云端保存未完成（${code}/${activeStage}），您的修改已安全保留在本机，可稍后点「立即同步」。`
-                : '自动保存至云端失败，您的修改已安全保留在本机，可稍后点「立即同步」。',
+              `云端保存未完成（${diagDetail}），您的修改已安全保留在本机，可稍后点「立即同步」。`,
             );
           }
           return false;
@@ -839,6 +1088,15 @@ export default function App() {
     if (!authUser) return;
 
     const uid = authUser.uid;
+    const prevAuthUid = loadLastAuthUid();
+    if (prevAuthUid && prevAuthUid !== uid) {
+      // Switched to a different Google account on the same device:
+      // never push previous account's local edits or avatar onto the new account!
+      setCloudDirty(false);
+      persistLocalAvatar(null);
+    }
+    saveLastAuthUid(uid);
+
     const docPath = `users/${uid}`;
     const userDocRef = doc(db, 'users', uid);
 
@@ -889,6 +1147,11 @@ export default function App() {
         }
 
         if (snapshot.exists()) {
+          // Never let a local optimistic echo mutate server-existence flags or overwrite React state
+          if (snapshot.metadata.hasPendingWrites) {
+            return;
+          }
+
           const isFirstDocSighting = !cloudDocExistsRef.current;
           cloudDocExistsRef.current = true;
           syncCloudAvatarOnce();
@@ -927,11 +1190,6 @@ export default function App() {
             rawRecord.ownerId !== uid || !hasValidCreatedAtTimestamp;
           existingDocNeedsMigrationRef.current =
             hasUnexpectedKeys || missingCoreMeta;
-
-          // Never let a local optimistic echo overwrite React state
-          if (snapshot.metadata.hasPendingWrites) {
-            return;
-          }
 
           // If there are unsynced local edits (e.g. edited before reconnect or previous write failed),
           // push local edits UP outside the snapshot tick instead of letting older cloud data overwrite them!
@@ -1313,6 +1571,159 @@ export default function App() {
     }
     return ok;
   }, [authUser, pushPayloadToFirestore, saveAvatarToFirestore]);
+
+  const handlePullFromCloud = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    if (!authUser) {
+      return { ok: false, message: '请先登录 Google 账号。' };
+    }
+    const uid = authUser.uid;
+    const docPath = `users/${uid}`;
+    setCloudSyncError(null);
+    setCloudSyncStatus('syncing');
+    try {
+      await authUser.getIdToken(true);
+      const snap = await getDocFromServer(doc(db, 'users', uid));
+      if (!snap.exists()) {
+        cloudDocExistsRef.current = false;
+        setCloudSyncStatus('synced');
+        return {
+          ok: false,
+          message:
+            '当前 Google 账号在云端还没有档案（如果是另一台设备的数据，请确认两端登录的是同一个 Google 账号，或在旧设备先点一次「立即同步」）。',
+        };
+      }
+
+      const rawData = snap.data() as Partial<SyncableTrainingPayload>;
+      const cur = latestPayloadRef.current;
+      const nextPayload = sanitizeTrainingPayloadForCloud({
+        playerProfile: rawData.playerProfile
+          ? sanitizePlayerProfile(rawData.playerProfile)
+          : cur.playerProfile,
+        drills: Array.isArray(rawData.drills) ? rawData.drills : cur.drills,
+        rules:
+          Array.isArray(rawData.rules) && rawData.rules.length > 0
+            ? hydrateRuleDiagrams(rawData.rules)
+            : cur.rules,
+        sessions: Array.isArray(rawData.sessions) ? rawData.sessions : cur.sessions,
+        formFindings:
+          Array.isArray(rawData.formFindings) && rawData.formFindings.length > 0
+            ? rawData.formFindings
+            : cur.formFindings,
+        pitchLogs: Array.isArray(rawData.pitchLogs) ? rawData.pitchLogs : cur.pitchLogs,
+        checkIns: Array.isArray(rawData.checkIns) ? rawData.checkIns : cur.checkIns,
+        statSnapshots: Array.isArray(rawData.statSnapshots)
+          ? rawData.statSnapshots
+          : cur.statSnapshots,
+        followedStarIds: Array.isArray(rawData.followedStarIds)
+          ? rawData.followedStarIds
+          : cur.followedStarIds,
+        customMlbStars: Array.isArray(rawData.customMlbStars)
+          ? rawData.customMlbStars
+          : cur.customMlbStars,
+        savedProIds: Array.isArray(rawData.savedProIds)
+          ? rawData.savedProIds
+          : cur.savedProIds,
+        proBreakdowns:
+          Array.isArray(rawData.proBreakdowns) && rawData.proBreakdowns.length > 0
+            ? rawData.proBreakdowns
+            : cur.proBreakdowns,
+        lastProSyncAt:
+          typeof rawData.lastProSyncAt === 'number'
+            ? rawData.lastProSyncAt
+            : cur.lastProSyncAt,
+        syncIntervalDays:
+          rawData.syncIntervalDays === 0 ||
+          rawData.syncIntervalDays === 7 ||
+          rawData.syncIntervalDays === 14
+            ? rawData.syncIntervalDays
+            : cur.syncIntervalDays,
+        syncGeneration:
+          typeof rawData.syncGeneration === 'number'
+            ? rawData.syncGeneration
+            : cur.syncGeneration,
+        hasUnreadHighlights:
+          typeof rawData.hasUnreadHighlights === 'boolean'
+            ? rawData.hasUnreadHighlights
+            : cur.hasUnreadHighlights,
+        activeClubCode:
+          typeof rawData.activeClubCode === 'string'
+            ? normalizeClubCode(rawData.activeClubCode)
+            : cur.activeClubCode ?? '',
+        roleModelUid:
+          typeof rawData.roleModelUid === 'string'
+            ? rawData.roleModelUid.trim()
+            : cur.roleModelUid ?? '',
+      });
+
+      const nextSerialized = JSON.stringify(nextPayload);
+      cloudDocExistsRef.current = true;
+      hasInitialHydratedRef.current = true;
+      hasPendingLocalCloudWriteRef.current = false;
+      lastSyncedCloudJsonRef.current = nextSerialized;
+      latestPayloadRef.current = nextPayload;
+      setCloudDirty(false);
+      persistStateToLocalStorage(nextPayload);
+
+      setPlayerProfile(nextPayload.playerProfile);
+      setDrills(nextPayload.drills);
+      setRules(nextPayload.rules);
+      setSessions(nextPayload.sessions);
+      setFormFindings(nextPayload.formFindings);
+      setPitchLogs(nextPayload.pitchLogs);
+      setCheckIns(nextPayload.checkIns);
+      setStatSnapshots(nextPayload.statSnapshots);
+      setFollowedStarIds(nextPayload.followedStarIds);
+      setCustomMlbStars(nextPayload.customMlbStars);
+      setSavedProIds(nextPayload.savedProIds);
+      setProBreakdowns(nextPayload.proBreakdowns);
+      setLastProSyncAt(nextPayload.lastProSyncAt);
+      setSyncIntervalDays(nextPayload.syncIntervalDays);
+      setSyncGeneration(nextPayload.syncGeneration);
+      setHasUnreadHighlights(nextPayload.hasUnreadHighlights);
+      setActiveClubCode(nextPayload.activeClubCode ?? '');
+      setRoleModelUid(nextPayload.roleModelUid ?? '');
+
+      try {
+        const avatarSnap = await getDoc(doc(db, 'users', uid, 'assets', 'avatar'));
+        if (avatarSnap.exists()) {
+          const remoteAvatar = avatarSnap.data()?.avatarUrl;
+          if (
+            typeof remoteAvatar === 'string' &&
+            /^data:image\/(jpeg|png|webp);base64,/.test(remoteAvatar)
+          ) {
+            persistLocalAvatar(remoteAvatar);
+          }
+        }
+      } catch {
+        // Non-blocking avatar refresh
+      }
+
+      setCloudSyncStatus('synced');
+      setLastCloudSyncAt(Date.now());
+      return {
+        ok: true,
+        message: `已从云端拉取「${nextPayload.playerProfile.name}」的最新成长档案！`,
+      };
+    } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? (err as { code: string }).code
+          : 'unknown';
+      try {
+        handleFirestoreError(err, OperationType.GET, docPath);
+      } catch {
+        const msg = `云端拉取失败（${code}/pull · verified:${String(
+          authUser.emailVerified,
+        )}），请确认网络或重新登录。`;
+        setCloudSyncStatus('error');
+        setCloudSyncError(msg);
+        return { ok: false, message: msg };
+      }
+    }
+  }, [authUser, persistLocalAvatar, persistStateToLocalStorage, setCloudDirty]);
 
   const handleSyncProVideos = useCallback(
     async (options?: { force?: boolean; silent?: boolean }) => {
@@ -2587,6 +2998,7 @@ export default function App() {
         onSignInGoogle={handleSignInGoogle}
         onSignOut={handleSignOut}
         onForceCloudSync={handleForceCloudSync}
+        onPullFromCloud={handlePullFromCloud}
       />
 
       <IOSInstallSheet
